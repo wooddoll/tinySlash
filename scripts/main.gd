@@ -1079,11 +1079,27 @@ func _notification(what: int) -> void:
 func _update_xray() -> void:
 	var t: Node3D = $CameraRig.target
 	var p := t.global_position + Vector3(0, 1.0, 0) if is_instance_valid(t) else Vector3(0, -1000, 0)
+	var r := 2.4
 	if fight != null and fight.player != null and outdoor:
-		p = fight.position + Vector3(fight.player.pos.x, 0, fight.player.pos.y)
+		# 싸움 중: 주인공과 깨어 있는 적을 모두 덮는 원 (가운데 = 무게중심)
+		var pts: Array[Vector2] = [fight.player.pos]
+		if fight.ac:
+			for a in fight.ac.actors:
+				if a.alive() and (a.awake or a.brain != "monster") and a.pos.distance_to(fight.player.pos) < 14.0:
+					pts.append(a.pos)
+		var mid := Vector2.ZERO
+		for q in pts:
+			mid += q
+		mid /= pts.size()
+		for q in pts:
+			r = maxf(r, mid.distance_to(q) + 1.6)
+		r = minf(r, 9.0)
+		p = fight.position + Vector3(mid.x, 0, mid.y)
 		p.y = outdoor.height_at(p) + 1.0
 	RenderingServer.global_shader_parameter_set("xray_target", p)
+	RenderingServer.global_shader_parameter_set("xray_radius", r)
 
 
 func _exit_tree() -> void:
 	RenderingServer.global_shader_parameter_set("xray_target", Vector3(0, -1000, 0))
+	RenderingServer.global_shader_parameter_set("xray_radius", 2.4)

@@ -759,3 +759,30 @@ func test_ranger_cure_and_monk_patient() -> void:
 	var m := ac.add(pc("monk", 2), Vector2(6.5, 3.5), "ally")
 	eq(ac.use_skill2(m), "", "patient defense")
 	check(m.c.has_effect("patient"), "dodging")
+
+
+func test_sleeping_monster_idles_and_notices() -> void:
+	var d := Dungeon.new(30, 8)
+	for y in range(1, 7):
+		for x in range(1, 29):
+			d.set_tile(Vector2i(x, y), Dungeon.Tile.FLOOR)
+	var ac := ActionCombat.new(d, Dice.new(1))
+	var p := ac.add(pc("fighter"), Vector2(2.5, 3.5), "player")
+	var g := ac.add(foe(), Vector2(20.5, 3.5), "monster")
+	var far := 0.0
+	var moved := false
+	for i in 60 * 30:
+		ac.tick(1.0 / 60.0)
+		far = maxf(far, g.pos.distance_to(g.home))
+		moved = moved or far > 0.2
+	check(not g.awake, "far away: still asleep")
+	check(moved, "wanders a little before waking")
+	check(far <= ActionCombat.IDLE_WANDER + 0.3, "but stays near its spot (%.2f)" % far)
+	# 깨는 거리보다 조금 먼 곳: 쳐다보기만
+	p.pos = g.pos + Vector2(-(ActionCombat.WAKE_RANGE + 1.5), 0)
+	run(ac, 2.0)
+	check(not g.awake, "notice range does not wake")
+	check(g.facing.dot((p.pos - g.pos).normalized()) > 0.9, "turns to look at the hero")
+	p.pos = g.pos + Vector2(-3.0, 0)
+	run(ac, 0.2)
+	check(g.awake, "closer: wakes")

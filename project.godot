@@ -23,3 +23,7 @@ xray_target={
 "type": "vec3",
 "value": Vector3(0, -1000, 0)
 }
+xray_radius={
+"type": "float",
+"value": 2.4
+}

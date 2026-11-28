@@ -62,6 +62,10 @@ const ALLY_REACTION := 0.25
 const ALLY_DODGE := 0.7
 ## 몬스터가 깨어나는 거리
 const WAKE_RANGE := 6.5
+## 깨기 전: 이만큼 더 먼 적은 쳐다보기만, 처음 자리에서 거니는 거리, 거닐 때 빠르기(비율)
+const NOTICE_EXTRA := 3.0
+const IDLE_WANDER := 1.4
+const IDLE_PACE := 0.3
 ## 동료가 플레이어 곁에 머무는 거리
 const FOLLOW_DIST := 1.4
 
@@ -114,6 +118,11 @@ class Actor:
 	var sneak_cd := 0.0
 	## 워락 Hellish Rebuke에 쓴 슬롯 레벨
 	var rebuke_slot := 1
+	## 깨기 전 어슬렁거리기: 처음 자리, 다음 행동까지, 걸어갈 곳(없으면 INF), 돌아볼 방향
+	var home := Vector2.INF
+	var idle_t := 0.0
+	var idle_goal := Vector2.INF
+	var look := Vector2.ZERO
 
 	func _init(cr: Creature, p: Vector2) -> void:
 		c = cr
@@ -159,6 +168,8 @@ func add(c: Creature, p: Vector2, brain: String, room := -1) -> Actor:
 	a.room = room
 	a.weapon = primary_weapon(c)
 	a.awake = brain != "monster"
+	a.home = p
+	a.idle_t = randf_range(0.5, 3.0)
 	if brain == "monster" and not c.stats.is_pc:
 		c.stats = c.stats.duplicate()  # 다른 크리처와 나눠 쓰는 능력치는 건드리지 않음
 		c.stats.max_hp = ceili(c.stats.max_hp * MONSTER_HP_K)
@@ -705,8 +716,11 @@ func _think_monster(a: Actor, delta: float) -> void:
 		return
 	var near := _nearest(a, foes)
 	if not a.awake:
-		if a.pos.distance_to(near.pos) <= WAKE_RANGE and clear_line(a.pos, near.pos):
+		var nd := a.pos.distance_to(near.pos)
+		if nd <= WAKE_RANGE and clear_line(a.pos, near.pos):
 			wake_room(a.room)
+		else:
+			_idle(a, near, nd, delta)
 		return
 	if a.state in ["ability", "dash"]:
 		return  # 보스 기술 중에는 방향도 고정
@@ -941,6 +955,34 @@ func _bfs(goal: Vector2i, who: Actor = null) -> Dictionary:
 			dist[n] = dc + 1
 			queue.append(n)
 	return dist
+
+
+## 깨기 전: 가끔 두리번거리고 처음 자리 둘레(IDLE_WANDER)를 천천히 거닒.
+## 깨는 거리보다 조금 먼 곳에 적이 보이면 걸음을 멈추고 그쪽을 봄 (곧 깬다는 신호)
+func _idle(a: Actor, near: Actor, nd: float, delta: float) -> void:
+	if a.state != "idle" or a.c.speed() <= 0:
+		return
+	if nd <= WAKE_RANGE + NOTICE_EXTRA and clear_line(a.pos, near.pos):
+		a.idle_goal = Vector2.INF
+		a.facing = a.facing.slerp((near.pos - a.pos).normalized(), 1.0 - exp(-4.0 * delta))
+		return
+	a.idle_t -= delta
+	if a.idle_t <= 0.0:
+		a.idle_t = randf_range(2.5, 5.5)
+		if randf() < 0.45:
+			var g := a.home + Vector2.from_angle(randf() * TAU) * randf_range(0.4, IDLE_WANDER)
+			if dungeon.is_walkable(Vector2i(floori(g.x), floori(g.y))) and _clear_wide(a.pos, g, a):
+				a.idle_goal = g
+		else:
+			a.look = Vector2.from_angle(randf() * TAU)
+	if a.idle_goal != Vector2.INF:
+		var to := a.idle_goal - a.pos
+		if to.length() < 0.15:
+			a.idle_goal = Vector2.INF
+		else:
+			a.move = to.normalized() * IDLE_PACE
+	elif a.look != Vector2.ZERO:
+		a.facing = a.facing.slerp(a.look, 1.0 - exp(-2.5 * delta)).normalized()
 
 
 ## 몸 너비(양옆 RADIUS)로 막히지 않고 곧장 갈 수 있는지

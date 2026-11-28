@@ -18,6 +18,8 @@ uniform float wind_speed = 1.1;
 uniform vec2 wind_dir = vec2(1.0, 0.25);
 // 주인공 가슴 자리 (main.gd가 매 프레임 넣음). 카메라와 주인공 사이에 있는 잎·줄기는 점점이 비워서 주인공이 보이게
 global uniform vec3 xray_target;
+// 비울 둥근 범위 반지름 (평소 2.4, 바깥 전투 중엔 몬스터까지 덮게 넓힘)
+global uniform float xray_radius;
 const float BAYER[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 
 void vertex() {
@@ -46,8 +48,9 @@ void fragment() {
 	vec3 tv = (VIEW_MATRIX * vec4(xray_target, 1.0)).xyz;
 	vec2 dd = VERTEX.xy - tv.xy;
 	float dist = length(vec2(dd.x, dd.y * 0.75));
-	if (VERTEX.z > tv.z + 0.6 && dist < 2.4) {
-		float fade = 0.85 * (1.0 - smoothstep(1.2, 2.4, dist));
+	float rr = max(xray_radius, 0.5);
+	if (VERTEX.z > tv.z + 0.6 && dist < rr) {
+		float fade = 0.85 * (1.0 - smoothstep(rr * 0.5, rr, dist));
 		ivec2 p = ivec2(FRAGCOORD.xy) % 4;
 		if ((BAYER[p.y * 4 + p.x] + 0.5) / 16.0 < fade) {
 			ALPHA = 0.0;
