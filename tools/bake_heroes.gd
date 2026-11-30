@@ -217,9 +217,12 @@ func _bake(name: String, spec: Dictionary) -> void:
 			wi.mesh = wm
 			# 소품은 바닥(손잡이 끝)이 원점, 위가 +Y. 손 뼈 축에 맞게 돌리고 손바닥 쪽으로 조금 옮김 (미터 단위 뼈대라 0.6m 소품을 키움)
 			var s: float = float(spec.weapon[1]) / 0.6
-			# 손 뼈: +Y가 손가락 → 소품 +Y(날)를 손가락과 손 -Z 사이 45도로 (서 있으면 다리 옆으로 늘어지고 휘두르면 앞으로), 주먹 가운데에서 손잡이를 쥠
-			var grip := Basis(Vector3(0, 0.7071, 0.7071), Vector3(0, 0.7071, -0.7071), Vector3(-1, 0, 0)).scaled(Vector3.ONE * s)
-			wi.transform = Transform3D(grip, Vector3(-0.03, 0.09, 0.0)) * Transform3D(Basis.IDENTITY, Vector3(0, -0.12, 0))
+			# 손 뼈: +Y가 손가락, +Z가 검지 쪽(엄지 위), -X가 손바닥. 주먹 쥐듯 손잡이가 손가락 마디를 가로지르고
+			# 날(소품 +Y)은 검지·엄지 쪽(+Z)으로, 손가락 쪽으로 조금 기울게. 날 너비(소품 X)는 손가락 방향 = 날이 앞을 벰
+			var blade := Vector3(0, 0.24, 0.97).normalized()
+			var edge := Vector3(0, blade.z, -blade.y)
+			var grip := Basis(edge, blade, edge.cross(blade)).scaled(Vector3.ONE * s)
+			wi.transform = Transform3D(grip, Vector3(-0.03, 0.085, 0.0)) * Transform3D(Basis.IDENTITY, Vector3(0, -0.09, 0))
 			ba.add_child(wi)
 	# 방패 (왼손, 손등 쪽으로 면이 향하게)
 	if spec.has("shield"):
@@ -250,6 +253,9 @@ func _bake(name: String, spec: Dictionary) -> void:
 			a.loop_mode = Animation.LOOP_LINEAR if key in LOOPING else Animation.LOOP_NONE
 			lib.add_animation(key, a)
 	ap.add_animation_library("", lib)
+	# 동작을 옮기면서 뼈 자세가 초기화되므로 맨 끝에
+	if not spec.get("weapon", []).is_empty():
+		_fist(sk, "r")
 	_own(root, root)
 	var dir := OUT + name + "/"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
@@ -257,6 +263,17 @@ func _bake(name: String, spec: Dictionary) -> void:
 	packed.pack(root)
 	print(name, " save=", ResourceSaver.save(packed, dir + name + ".scn", ResourceSaver.FLAG_COMPRESS), " anims=", lib.get_animation_list().size())
 	root.free()
+
+
+## 손가락을 말아 주먹 쥔 자세로 (동작은 손가락을 건드리지 않아서 이 자세가 그대로 남음)
+func _fist(sk: Skeleton3D, side: String) -> void:
+	for f in ["index", "middle", "ring", "pinky"]:
+		for j in [1, 2, 3]:
+			var b := sk.find_bone("%s_0%d_%s" % [f, j, side])
+			if b >= 0:
+				# 손가락 뼈 +X가 마디 축: 양(+)으로 돌리면 손바닥 쪽으로 굽음
+				var bend := deg_to_rad([0.0, 75.0, 95.0, 70.0][j])
+				sk.set_bone_pose_rotation(b, sk.get_bone_rest(b).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, bend))
 
 
 ## 다른 뼈대 아래로 옮김 (스킨을 뼈 이름으로 묶어 새 뼈대를 따라가게)
