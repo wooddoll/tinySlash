@@ -27,6 +27,13 @@ var _targets: Array[Vector2] = []
 var _wait: Array[float] = []
 var _meshes := {}
 var _rng := RandomNumberGenerator.new()
+## 밤에 불 켜지는 창 유리 (모든 켜진 창이 나눠 씀), 집 앞 불빛들, 이번 집에 켜진 창이 있나
+var _glass_lit: StandardMaterial3D = null
+var _lamps: Array[OmniLight3D] = []
+var _lit_here := false
+## 창 가운데 높이 (창틀 모델 기준), 불 켜지는 창 비율
+const WINDOW_Y := 1.3
+const LIT_CHANCE := 0.6
 
 
 static func available() -> bool:
@@ -56,15 +63,43 @@ func _mesh(name: String) -> Mesh:
 	return _meshes[name]
 
 
-func _put(parent: Node3D, name: String, pos: Vector3, rot := 0.0) -> void:
+func _put(parent: Node3D, name: String, pos: Vector3, rot := 0.0) -> MeshInstance3D:
 	var m := _mesh(name)
 	if m == null:
-		return
+		return null
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
 	mi.position = pos
 	mi.rotation.y = rot
 	parent.add_child(mi)
+	return mi
+
+
+## 창 유리를 켜진 창 재질로 (밤에 노랗게 빛남). 유리 면이 없으면 그대로
+func _light_window(mi: MeshInstance3D) -> void:
+	if mi == null or _rng.randf() >= LIT_CHANCE:
+		return
+	for s in mi.mesh.get_surface_count():
+		var mat := mi.mesh.surface_get_material(s)
+		if mat and String(mat.resource_name).contains("Glass"):
+			if _glass_lit == null:
+				_glass_lit = (mat as StandardMaterial3D).duplicate()
+				_glass_lit.emission_enabled = true
+				_glass_lit.emission = Color(1.0, 0.68, 0.32)
+				_glass_lit.emission_energy_multiplier = 0.0
+			mi.set_surface_override_material(s, _glass_lit)
+			_lit_here = true
+
+
+## 밤 정도 k (0 낮 ~ 1 밤): 켜진 창이 빛나고 집 앞이 조금 밝아짐
+func set_night(k: float) -> void:
+	if _glass_lit:
+		_glass_lit.emission_energy_multiplier = 2.6 * k
+		var c := Color(0.9063, 0.9063, 0.9063, 0.0955).lerp(Color(1.0, 0.75, 0.4, 0.9), k)
+		_glass_lit.albedo_color = c
+	for l in _lamps:
+		l.light_energy = 1.1 * k
+		l.visible = k > 0.02
 
 
 ## 건물 하나. 집 좌표: +Z가 정면(문 쪽), 가운데 바닥이 원점
@@ -86,10 +121,22 @@ func _building(b: Dictionary) -> void:
 	var w: int = b.w
 	var d: int = b.d
 	var floors: int = b.floors
+	_lit_here = false
 	if not available():
 		_box_house(root, foot, floors)
 	else:
 		_assemble(root, b, w, d, floors)
+	if _lit_here:
+		# 켜진 창이 있는 집: 앞에 약한 불빛 (창에서 새어 나온 빛)
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color(1.0, 0.7, 0.4)
+		lamp.omni_range = 4.5
+		lamp.light_energy = 0.0
+		lamp.shadow_enabled = false
+		lamp.visible = false
+		lamp.position = Vector3(0, WINDOW_Y, foot.y + 0.9)
+		root.add_child(lamp)
+		_lamps.append(lamp)
 	# 충돌: 바닥 크기 상자
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
@@ -159,12 +206,12 @@ func _wall(root: Node3D, kit: String, pos: Vector3, rot: float, door: bool) -> v
 	var r := _rng.randf()
 	if r < 0.35:
 		_put(root, "Wall_%s_Window_Wide_Round" % kit, pos, rot)
-		_put(root, "Window_Wide_Round1", pos, rot)
+		_light_window(_put(root, "Window_Wide_Round1", pos, rot))
 		if _rng.randf() < 0.5:
 			_put(root, "WindowShutters_Wide_Round_Open", pos, rot)
 	elif r < 0.55:
 		_put(root, "Wall_%s_Window_Thin_Round" % kit, pos, rot)
-		_put(root, "Window_Thin_Round1", pos, rot)
+		_light_window(_put(root, "Window_Thin_Round1", pos, rot))
 	elif kit == "Plaster" and r < 0.7:
 		_put(root, "Wall_Plaster_WoodGrid", pos, rot)
 	else:

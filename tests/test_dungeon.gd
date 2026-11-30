@@ -450,3 +450,31 @@ func test_cleric_hero_state_slots_and_rests() -> void:
 	var c3 := h.make_creature()
 	eq(c3.resources.get("slot2", 0), 2, "new 2nd-level slots")
 	eq(c3.resources.get("channel", 0), 2, "channel divinity")
+
+
+## 몬스터가 방 입구 바로 옆(2칸 안)에 서는 일이 드묾 (들어서자마자 붙어 싸우지 않게)
+func test_foes_keep_away_from_entrances() -> void:
+	var near := 0
+	var total := 0
+	for algo in ALGOS:
+		for s in range(1, 21):
+			var d := DungeonGenerator.generate(params(algo, s))
+			for r in d.rooms:
+				if r.encounter.is_empty():
+					continue
+				var entries: Array[Vector2i] = []
+				for c in r.cells:
+					for dd in Dungeon.DIRS8:
+						var n: Vector2i = c + dd
+						if d.get_tile(n) == Dungeon.Tile.DOOR or (d.is_floor(n) and d.room_at(n) == -1):
+							entries.append(c)
+							break
+				for f in r.encounter.foes:
+					total += 1
+					for e in entries:
+						if Vector2(f[1] - e).length() < 2.0:
+							near += 1
+							break
+	print("  foes near entrance: %d / %d" % [near, total])
+	check(total > 0, "some encounters")
+	check(near * 10 <= total, "at most 10%% of foes stand right by an entrance (%d / %d)" % [near, total])

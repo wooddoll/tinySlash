@@ -927,6 +927,8 @@ func _apply_daylight() -> void:
 		we.environment.background_energy_multiplier = lerpf(1.0, 0.15, night2)
 	if ambience:
 		ambience.strength = lerpf(1.0, 0.45, 1.0 - smoothstep(0.0, 0.25, up))
+	if town:
+		town.set_night(1.0 - smoothstep(0.0, 0.2, up))
 	if _clock == null:
 		var layer := CanvasLayer.new()
 		_clock = Label.new()

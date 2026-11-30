@@ -5,6 +5,8 @@ class_name DungeonGenerator
 extends RefCounted
 
 ## [파티 레벨 1~5][Low, Moderate, High] (SRD 5.2.1 Gameplay Toolbox)
+## 몬스터를 되도록 두지 않는 입구 둘레 거리 (칸)
+const ENTRY_GAP := 3.0
 const XP_BUDGET := [
 	[50, 75, 100],
 	[100, 150, 200],
@@ -629,7 +631,7 @@ func _encounters() -> void:
 		var free := _free_cells(r)
 		var cap := clampi(free.size() / 4, 1, MAX_FOES)
 		var ids := _pick_monsters(budget, pool, boss, cap)
-		var cells := _cluster(free, ids.size())
+		var cells := _cluster(free, ids.size(), _entry_dist(r))
 		var foes: Array = []
 		var xp := 0
 		for i in cells.size():
@@ -723,15 +725,48 @@ func _free_cells(r: Dictionary) -> Array[Vector2i]:
 	return out
 
 
-## 기준 칸 주변으로 뭉치게 고름
-func _cluster(free: Array[Vector2i], k: int) -> Array[Vector2i]:
+## 방 칸마다 가장 가까운 입구(문·통로에 닿은 칸)까지 거리 (입구가 없으면 비어 있음)
+func _entry_dist(r: Dictionary) -> Dictionary:
+	var entries: Array[Vector2i] = []
+	for c in r.cells:
+		for dd in Dungeon.DIRS8:
+			var n: Vector2i = c + dd
+			if d.get_tile(n) == Dungeon.Tile.DOOR or (d.is_floor(n) and d.room_at(n) == -1):
+				entries.append(c)
+				break
+	var out := {}
+	if entries.is_empty():
+		return out
+	for c in r.cells:
+		var best := INF
+		for e in entries:
+			best = minf(best, Vector2(c - e).length())
+		out[c] = best
+	return out
+
+
+## 기준 칸 주변으로 뭉치게 고름. 입구 거리(entry)를 주면 입구에서 먼 쪽에 기준을 잡고,
+## 입구 ENTRY_GAP칸 안은 되도록 피함 (들어서자마자 붙어 싸우지 않게)
+func _cluster(free: Array[Vector2i], k: int, entry := {}) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if free.is_empty():
 		return out
-	var anchor := free[rng.randi_range(0, free.size() - 1)]
+	var pool: Array[Vector2i] = free
+	if not entry.is_empty():
+		var far := 0.0
+		for c in free:
+			far = maxf(far, float(entry.get(c, 0.0)))
+		var deep: Array[Vector2i] = []
+		for c in free:
+			if float(entry.get(c, 0.0)) >= far * 0.6:
+				deep.append(c)
+		if not deep.is_empty():
+			pool = deep
+	var anchor := pool[rng.randi_range(0, pool.size() - 1)]
 	var scored: Array = []
 	for c in free:
-		scored.append([Vector2(c - anchor).length() + rng.randf() * 1.5, c])
+		var gap := maxf(0.0, ENTRY_GAP - float(entry.get(c, ENTRY_GAP))) * 3.0
+		scored.append([Vector2(c - anchor).length() + gap + rng.randf() * 1.5, c])
 	scored.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for i in mini(k, scored.size()):
 		out.append(scored[i][1])
