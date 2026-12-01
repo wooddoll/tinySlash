@@ -14,6 +14,7 @@ done
 curl -fsSL -o assets/oga/_zip/monster_sfx_pack.zip "$BASE/monster_sfx_pack.zip"
 unzip -o -q assets/oga/_zip/monster_sfx_pack.zip -d assets/oga/_zip/monster
 # 소리 파일만 한 폴더로 (하위 폴더 이름은 팩마다 다름)
-find assets/oga/_zip/monster -type f \( -iname '*.wav' -o -iname '*.ogg' -o -iname '*.mp3' \) -exec cp {} assets/oga/monster/ \;
+# macOS 압축의 ._ 쓰레기 파일은 뺌
+find assets/oga/_zip/monster -type f -not -path '*__MACOSX*' -not -name '._*' \( -iname '*.wav' -o -iname '*.ogg' -o -iname '*.mp3' \) -exec cp {} assets/oga/monster/ \;
 rm -rf assets/oga/_zip
 ls assets/oga/hurt assets/oga/monster

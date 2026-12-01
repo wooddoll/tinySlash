@@ -94,7 +94,7 @@ static func play_dir(node: Node, dir: String, volume_db := 0.0, pitch_jitter := 
 		if da:
 			for f in da.get_files():
 				var base := f.trim_suffix(".import")
-				if base.get_extension() in ["ogg", "wav", "mp3"] and not files.has(dir.path_join(base)):
+				if base.get_extension() in ["ogg", "wav", "mp3"] and not base.begins_with("._") and not files.has(dir.path_join(base)):
 					files.append(dir.path_join(base))
 		_dirs[dir] = files
 	var list: Array = _dirs[dir]
