@@ -113,6 +113,7 @@ var _bob := 0.0
 var _shadow: MeshInstance3D
 ## 엔진 동작 이름 → 이 모델의 실제 애니메이션 이름
 var _names := {}
+var _path := ""
 ## 떼처럼 몸이 여럿일 때 나머지 몸들의 애니메이션 (anim은 첫 몸)
 var _extra_anims: Array[AnimationPlayer] = []
 ## 떼의 몸들 (하나뿐이면 비어 있음)
@@ -130,6 +131,7 @@ func setup(path: String, size := 1.0, weapon := "") -> void:
 	if path.contains("*"):
 		copies = clampi(int(path.get_slice("*", 1)), 1, SWARM_SPOTS.size())
 		path = path.get_slice("*", 0)
+	_path = path
 	var parts := path.split("/")
 	var kenney := not parts[0] in ["kaykit", "quaternius", "animals", "dark", "qhero"]
 	var scene: PackedScene = null
@@ -290,11 +292,80 @@ func set_base(n: String) -> void:
 	_play(n, 0.15)
 
 
-## 한 번만 하고 기본 동작으로 돌아감 (공격 등)
-func play_once(n: String) -> void:
+## 한 번만 하고 기본 동작으로 돌아감 (공격 등). speed: 재생 빠르기 (몬스터 공격을 맞는 순간에 맞춤)
+func play_once(n: String, speed := 1.0) -> void:
 	if _held != "":
 		return
-	_play(n, 0.06)
+	_play(n, 0.06, speed)
+
+
+static var _strike_cache := {}
+## 자동으로 잰 닿는 순간이 화면과 어긋나는 동작: 모델 → {동작: 초} (프레임을 찍어 보고 맞춤)
+const STRIKE_FIX := {
+	"dark/skeleton": {"attack-melee-right": 0.29},  # 칼을 들어 올리는 게 가장 빠름, 내려치는 건 그 뒤
+	"animals/wolf": {"attack-melee-right": 0.87},  # 가장 빠른 건 물고 나서 물러날 때
+	"quaternius/orc": {"attack-melee-right": 0.46},
+}
+
+## 한 번 하는 동작(공격 등)에서 실제로 닿는 순간 (원래 빠르기로 몇 초째). 모르면 -1.
+## 동작 트랙으로 뼈 위치를 직접 계산해, 몸 전체 움직임이 가장 빠른 때 바로 뒤를 닿는 순간으로 봄
+func strike_time(n: String) -> float:
+	var real: String = _names.get(n, n)
+	if anim == null or skeleton == null or not anim.has_animation(real):
+		return -1.0
+	if STRIKE_FIX.has(_path) and STRIKE_FIX[_path].has(n):
+		return STRIKE_FIX[_path][n]
+	var A := anim.get_animation(real)
+	var key := A.get_instance_id()
+	if _strike_cache.has(key):
+		return _strike_cache[key]
+	var bones := skeleton.get_bone_count()
+	var tracks := {}
+	for i in A.get_track_count():
+		var bi := skeleton.find_bone(str(A.track_get_path(i).get_subname(0)))
+		if bi < 0:
+			continue
+		if not tracks.has(bi):
+			tracks[bi] = {}
+		tracks[bi][A.track_get_type(i)] = i
+	var prev := PackedVector3Array()
+	var best := 0.0
+	var best_t := A.length * 0.4
+	var steps := maxi(2, int(A.length * 60.0))
+	for f in steps + 1:
+		var t := A.length * f / steps
+		var glob: Array[Transform3D] = []
+		glob.resize(bones)
+		var pts := PackedVector3Array()
+		pts.resize(bones)
+		for b in bones:
+			var rest := skeleton.get_bone_rest(b)
+			var pos := rest.origin
+			var rot := rest.basis.get_rotation_quaternion()
+			var sc := rest.basis.get_scale()
+			if tracks.has(b):
+				var d: Dictionary = tracks[b]
+				if d.has(Animation.TYPE_POSITION_3D):
+					pos = A.position_track_interpolate(d[Animation.TYPE_POSITION_3D], t)
+				if d.has(Animation.TYPE_ROTATION_3D):
+					rot = A.rotation_track_interpolate(d[Animation.TYPE_ROTATION_3D], t)
+				if d.has(Animation.TYPE_SCALE_3D):
+					sc = A.scale_track_interpolate(d[Animation.TYPE_SCALE_3D], t)
+			var local := Transform3D(Basis(rot).scaled(sc), pos)
+			var par := skeleton.get_bone_parent(b)
+			glob[b] = local if par < 0 else glob[par] * local
+			pts[b] = glob[b].origin
+		if f > 0:
+			var e := 0.0
+			for b in bones:
+				e += (pts[b] - prev[b]).length()
+			if e > best:
+				best = e
+				best_t = t
+		prev = pts
+	var hit := clampf(best_t + 0.03, 0.1, A.length)
+	_strike_cache[key] = hit
+	return hit
 
 
 ## 한 번 하고 마지막 자세로 멈춤 (쓰러짐)
@@ -391,12 +462,12 @@ func _process(delta: float) -> void:
 		_weapon.global_basis = b * Basis(Vector3.RIGHT, deg_to_rad(35.0))
 
 
-func _play(n: String, blend: float) -> void:
+func _play(n: String, blend: float, speed := 1.0) -> void:
 	var real: String = _names.get(n, n)
 	if anim and anim.has_animation(real):
-		anim.play(real, blend)
+		anim.play(real, blend, speed)
 		for ap in _extra_anims:
-			ap.play(real, blend)
+			ap.play(real, blend, speed)
 
 
 func _on_finished(_n: StringName) -> void:

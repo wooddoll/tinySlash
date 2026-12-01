@@ -86,7 +86,7 @@
 - `tools/unitypackage_extract.py`: Unity `.unitypackage`(tar.gz)를 Unity 없이 원래 경로대로 풉니다. 재질·프리팹이 GUID로 파일을 가리키므로 `_guids.tsv`도 남깁니다.
 - `tools/bake_unity_props.gd`: 풀어 놓은 Unity 소품 팩의 프리팹에서 FBX와 면별 재질을 찾아, Standard 셰이더 텍스처(색·노멀·금속/매끈함·가림)를 `ORMMaterial3D`로 옮기고 1024px로 줄여 VRAM 압축한 뒤 `assets/dark/props/<이름>.res`에 굽습니다. CobraGamesAssets 소품 팩에서 통·상자·항아리·화로·책장·서랍장 13종을 씁니다. `Kenney.decorate`가 가구는 벽에 등을 붙여(벽 한 면당 14%), 잡동사니는 벽 가까이 아무렇게나 놓습니다.
 - `input_setup.gd`: 입력 맵을 코드로 등록합니다. 키보드와 Xbox 배치 게임패드(버튼, 왼쪽 스틱 데드존 0.2).
-- `action_layer.gd`: 탐험 중 실시간 전투 화면. 입력을 카메라 기준으로 읽어 `ActionCombat`에 넘기고, 모델 위치·동작, HP 막대, 피해 숫자, 투사체, 효과음을 맞춥니다. 싸움이 끝나면 `fight_over(xp)`, 모두 쓰러지면 `defeated`.
+- `action_layer.gd`: 탐험 중 실시간 전투 화면. 입력을 카메라 기준으로 읽어 `ActionCombat`에 넘기고, 모델 위치·동작, HP 막대, 피해 숫자 (몬스터 공격 동작은 `CharacterModel.strike_time`으로 잰 닿는 순간이 실제 판정과 맞게 빠르기·준비 시간을 맞춤), 투사체, 효과음을 맞춥니다. 싸움이 끝나면 `fight_over(xp)`, 모두 쓰러지면 `defeated`.
 - `party_panel.gd`: 화면 왼쪽 파티 창. 파티원마다 초상화, HP 바(숫자 `현재/최대`, 임시 HP), 버프·디버프 칩(초록 버프, 빨강 디버프, 회색 정보, 마우스를 올리면 설명). 지금 차례인 파티원은 금색 테두리, 쓰러지면 초상화가 어두워집니다.
   - 초상화는 파티원마다 작은 `SubViewport`(따로 쓰는 3D 월드)에 캐릭터 모델과 카메라를 놓고 그 텍스처를 씁니다. 그래서 대기 애니메이션이 움직입니다.
   - 전투에서는 `battle.gd`의 `effects_of(creature)`가 상태(의식 없음, 넘어짐, 사망 내성, 안정)와 효과(Bless, Shield of Faith, 회피, Vex, Guiding Bolt, Sap, Slow, Turn Undead, 집중)를 칩으로 만듭니다. 이벤트를 재생할 때마다 갱신합니다.

@@ -20,11 +20,12 @@ const MONSTER_SPEED := 0.52
 const PC_WINDUP := 0.16
 const PC_RECOVER := 0.26
 const HEAVY_EXTRA := 0.12
-const MONSTER_WINDUP := 0.85
+## 몬스터 공격 준비 기본값. 화면에서는 모델 공격 동작이 닿는 순간에 맞춰 몸마다 바꿈 (Actor.windup)
+const MONSTER_WINDUP := 0.65
 const MONSTER_RECOVER := 0.85
 ## 몬스터가 한 번 공격하고 다음 공격까지 더 기다리는 시간 (무작위)
-const MONSTER_WAIT_MIN := 0.6
-const MONSTER_WAIT_MAX := 1.5
+const MONSTER_WAIT_MIN := 1.0
+const MONSTER_WAIT_MAX := 2.0
 ## 구르기: 시간, 속도, 무적 시간, 다시 쓸 때까지
 const DODGE_TIME := 0.34
 const DODGE_SPEED := 7.5
@@ -130,6 +131,8 @@ class Actor:
 	var idle_t := 0.0
 	var idle_goal := Vector2.INF
 	var look := Vector2.ZERO
+	## 이 몬스터의 공격 준비 시간 (0이면 MONSTER_WINDUP). 공격 동작이 닿는 순간과 맞춤
+	var windup := 0.0
 
 	func _init(cr: Creature, p: Vector2) -> void:
 		c = cr
@@ -430,9 +433,13 @@ func _swing(a: Actor) -> void:
 			a.t *= SURGE_K
 			a.cooldown *= SURGE_K
 	else:
-		a.t = MONSTER_WINDUP
-		a.cooldown = MONSTER_WINDUP + MONSTER_RECOVER
+		a.t = windup_of(a)
+		a.cooldown = a.t + MONSTER_RECOVER
 	event.emit({"type": "swing", "actor": a, "ranged": is_ranged(w), "windup": a.t})
+
+
+static func windup_of(a: Actor) -> float:
+	return a.windup if a.windup > 0.0 else MONSTER_WINDUP
 
 
 ## 바라보는 방향 부채꼴 안에서 가장 가까운 적 (사거리 안). 없으면 null
@@ -922,7 +929,7 @@ func _ally_dodge(a: Actor, foes: Array[Actor]) -> bool:
 		if f.state != "windup":
 			a.reacted.erase(f.get_instance_id())
 			continue
-		if MONSTER_WINDUP - f.t < ALLY_REACTION or a.reacted.has(f.get_instance_id()):
+		if windup_of(f) - f.t < ALLY_REACTION or a.reacted.has(f.get_instance_id()):
 			continue
 		var ranged := is_ranged(f.weapon)
 		var threat := (ranged and f.facing.dot((a.pos - f.pos).normalized()) > 0.9) 			or (not ranged and f.target == a and a.pos.distance_to(f.pos) <= reach_of(f.weapon) + 0.8)

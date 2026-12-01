@@ -81,8 +81,30 @@ func _new_model(s: CreatureStats) -> CharacterModel:
 	return m
 
 
+## 몬스터 공격 동작의 닿는 순간이 이보다 이르면 동작을 느리게 틀어 이 시간에 맞춤 (보고 피할 틈)
+const TELL := 0.6
+const ATK_SPEED_MIN := 0.4
+const ATK_SPEED_MAX := 1.3
+
+
+## 이 크리처가 지금 무기로 공격할 때 트는 동작
+static func attack_anim(a: ActionCombat.Actor) -> String:
+	if a.weapon and Spells.DMG.has(a.weapon.id):
+		return "cast"
+	return "holding-right-shoot" if a.weapon and ActionCombat.is_ranged(a.weapon) else "attack-melee-right"
+
+
 func _attach(a: ActionCombat.Actor, m: CharacterModel, enemy: bool) -> void:
 	var v := {"model": m}
+	# 몬스터: 공격 동작이 닿는 순간 = 실제로 맞는 순간 (준비 시간과 동작 빠르기를 함께 맞춤)
+	if enemy:
+		var s := m.strike_time(attack_anim(a))
+		if s > 0.0:
+			var k := clampf(s / TELL, ATK_SPEED_MIN, ATK_SPEED_MAX)
+			v.atk_speed = k
+			# 느리게 틀어도 너무 이르면 (활 쏘기 등) 동작을 늦게 시작해 맞는 순간은 그대로 맞춤
+			a.windup = maxf(s / k, TELL)
+			v.atk_delay = a.windup - s / k
 	# HP 바 (머리 위, 늘 카메라를 봄)
 	var bar := Node3D.new()
 	bar.position.y = m.height + m.hover + 0.25
@@ -268,8 +290,14 @@ func _on_event(ev: Dictionary) -> void:
 	match ev.type:
 		"swing":
 			if m:
-				var magic := Spells.DMG.has(a.weapon.id) if a.weapon else false
-				m.play_once("cast" if magic else ("holding-right-shoot" if ev.ranged else "attack-melee-right"))
+				var k: float = views[a].get("atk_speed", 1.0)
+				var wait: float = views[a].get("atk_delay", 0.0)
+				if wait > 0.01:
+					get_tree().create_timer(wait).timeout.connect(func() -> void:
+						if is_instance_valid(m) and a.state == "windup":
+							m.play_once(attack_anim(a), k))
+				else:
+					m.play_once(attack_anim(a), k)
 			if not ev.ranged:
 				Sfx.play(self, "swing", -4.0)
 			if a.brain == "monster":

@@ -835,3 +835,25 @@ func test_monsters_keep_personal_space() -> void:
 	print("  crowded time per monster: %.2fs / 4.5s" % close_t)
 	check(p.c.hp < 999, "but they still close in and fight")
 	check(close_t < 1.2, "monsters rarely press together (%.2fs of 4.5s each)" % close_t)
+
+
+func test_monster_windup_follows_its_attack_animation() -> void:
+	var ac := arena()
+	ac.add(pc("fighter"), Vector2(3.0, 3.5), "player")
+	var g := ac.add(foe(), Vector2(4.0, 3.5), "monster")
+	g.windup = 0.42
+	g.awake = true
+	g.want_attack = true
+	ac._step(g, 0.0)
+	eq(g.state, "windup", "starts winding up")
+	check(absf(g.t - 0.42) < 0.001, "uses its own windup (%.2f)" % g.t)
+	g.windup = 0.0
+	eq(ActionCombat.windup_of(g), ActionCombat.MONSTER_WINDUP, "falls back to the default")
+	# 모델에서 잰 닿는 순간 (모델 파일이 있을 때만)
+	var m = load("res://scripts/character_model.gd").new()
+	m.setup("qhero/puglin_warrior", 1.0, "")
+	if m.anim and m.skeleton:
+		var s: float = m.strike_time("attack-melee-right")
+		var length: float = m.anim.get_animation(m._names["attack-melee-right"]).length
+		check(s > 0.2 and s < length * 0.6, "strike lands mid-swing (%.2f of %.2f)" % [s, length])
+	m.free()
