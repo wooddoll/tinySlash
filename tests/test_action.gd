@@ -886,3 +886,21 @@ func test_hit_sound_body() -> void:
 	eq(AL.body_of(foe("goblin_warrior")), "flesh", "goblin is flesh")
 	eq(AL.body_of(foe("skeleton")), "bone", "skeleton is bone")
 	eq(AL.body_of(foe("animated_armor")), "metal", "animated armor is metal")
+
+
+func test_melee_release_emits_slash() -> void:
+	var ac := arena()
+	var p := ac.add(pc("fighter"), Vector2(3.0, 3.5), "player")
+	var g := ac.add(foe(), Vector2(4.0, 3.5), "monster")
+	g.c.stats.max_hp = 99
+	g.c.hp = 99
+	p.facing = Vector2(1, 0)
+	var slashes: Array = []
+	ac.event.connect(func(ev: Dictionary) -> void:
+		if ev.type == "slash":
+			slashes.append(ev))
+	p.want_attack = true
+	run(ac, 0.5)
+	eq(slashes.size(), 1, "one slash trail per swing")
+	check(slashes[0].hit, "the slash connected")
+	check(slashes[0].reach > 0.5, "reach is given")

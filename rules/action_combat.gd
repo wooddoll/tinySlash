@@ -494,6 +494,7 @@ func _release(a: Actor) -> void:
 		if d.normalized().dot(a.facing) < ARC_COS:
 			continue
 		hits.append(b)
+	event.emit({"type": "slash", "actor": a, "reach": reach + (a.radius - RADIUS), "heavy": w.heavy, "hit": not hits.is_empty()})
 	hits.sort_custom(func(x: Actor, y: Actor) -> bool: return a.pos.distance_to(x.pos) < a.pos.distance_to(y.pos))
 	# [변경] 무거운 무기(Heavy)는 부채꼴 안 모두를 벰. 나머지는 가장 가까운 하나
 	if not w.heavy and hits.size() > 1:

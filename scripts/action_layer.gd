@@ -218,7 +218,8 @@ func _read_input() -> void:
 func _sync_view(a: ActionCombat.Actor, delta: float) -> void:
 	var v: Dictionary = views[a]
 	var m: CharacterModel = v.model
-	if a != player:
+	# 죽은 몸은 연출(밀려 넘어짐, 가라앉음)이 위치를 맡음
+	if a != player and a.state != "dead":
 		var target := _cell_pos(a.pos)
 		m.position.x = a.pos.x
 		m.position.z = a.pos.y
@@ -343,10 +344,14 @@ func _on_event(ev: Dictionary) -> void:
 			Sfx.play(self, "step")
 		"shot":
 			Sfx.play(self, "shoot" if not Spells.DMG.has(ev.weapon.id) else "cast")
+		"slash":
+			_slash(a, ev)
 		"hit":
 			var t: ActionCombat.Actor = ev.target
 			var tm: CharacterModel = views[t].model if views.has(t) else null
 			var ours: bool = a != null and a.c.team == 0 and t.c.team != 0
+			if a != null and t.pos.distance_to(a.pos) > 0.01:
+				_hit_dir[t] = (t.pos - a.pos).normalized()
 			if tm:
 				# 파티가 때리면 흰 번쩍임 + 몸이 움찔(크기), 맞으면 붉은 번쩍임
 				tm.flash(Color(1, 1, 1) if ours else Color(1, 0.15, 0.1))
@@ -393,6 +398,13 @@ func _on_event(ev: Dictionary) -> void:
 			_clear_telegraph(a)
 			if m:
 				m.hold("die")
+				# 마지막 일격 방향으로 몸이 밀려 넘어짐
+				var kd: Vector2 = _hit_dir.get(a, Vector2.ZERO)
+				if kd != Vector2.ZERO:
+					var kt := create_tween()
+					kt.tween_property(m, "position", m.position + Vector3(kd.x, 0, kd.y) * DEATH_SLIDE, 0.28).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+			if a.c.team != 0 and not ac.fighting():
+				_finish_slowmo()
 				var tw := create_tween()
 				tw.tween_interval(1.6)
 				tw.tween_property(m, "position:y", m.position.y - 1.2, 1.2)
@@ -404,6 +416,86 @@ func _on_event(ev: Dictionary) -> void:
 			_reveal(a)
 			if m:
 				m.set_base("idle")
+
+
+## 마지막 적이 쓰러지면 잠깐 느리게 (실제 시간 FINISH_TIME초 동안 FINISH_SCALE배)
+const FINISH_SCALE := 0.3
+const FINISH_TIME := 0.45
+const DEATH_SLIDE := 0.55
+var _hit_dir := {}
+
+
+func _finish_slowmo() -> void:
+	Engine.time_scale = FINISH_SCALE
+	get_tree().create_timer(FINISH_TIME, true, false, true).timeout.connect(func() -> void: Engine.time_scale = 1.0)
+	if camera_rig and camera_rig.has_method("shake"):
+		camera_rig.shake(0.18)
+
+
+## 근접으로 휘두른 자리에 칼길: 앞쪽 부채꼴 초승달이 번쩍 빛나고 사라짐 (파티 흰빛, 적 붉은빛)
+const SLASH_HALF := 1.25  # 반각 (라디안, 약 72도 = 근접 부채꼴)
+static var _slash_mesh: ArrayMesh = null
+
+
+func _slash(a: ActionCombat.Actor, ev: Dictionary) -> void:
+	if not views.has(a):
+		return
+	if _slash_mesh == null:
+		_slash_mesh = _make_slash_mesh()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _slash_mesh
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.no_depth_test = false
+	var ours := a.c.team == 0
+	mat.albedo_color = (Color(1, 0.97, 0.85) if ours else Color(1, 0.45, 0.35)) * (1.25 if ev.heavy else 1.0)
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var m: CharacterModel = views[a].model
+	mi.global_position = _cell_pos(a.pos) + Vector3(0, m.height * 0.55, 0)
+	mi.rotation.y = -a.facing.angle()
+	# 휘두르는 쪽으로 살짝 기울임 (평평하면 위에서 보는 카메라에 잘 안 보임)
+	mi.rotation.z = 0.25
+	var r: float = maxf(0.8, float(ev.reach))
+	mi.scale = Vector3(r, 1, r)
+	var tw := mi.create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.16).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(mi, "scale", Vector3(r * 1.08, 1, r * 1.08), 0.16)
+	tw.tween_callback(mi.queue_free)
+
+
+## 반지름 1짜리 가는 초승달 (0.8~1.0 띠, 바깥 가장자리 조금 안쪽이 가장 밝고, 양 끝으로 갈수록 옅어지고 가늘어짐)
+static func _make_slash_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 20
+	for i in n:
+		var a0 := lerpf(-SLASH_HALF, SLASH_HALF, float(i) / n)
+		var a1 := lerpf(-SLASH_HALF, SLASH_HALF, float(i + 1) / n)
+		var e0 := sin(PI * float(i) / n)
+		var e1 := sin(PI * float(i + 1) / n)
+		var d0 := Vector3(cos(a0), 0, -sin(a0))
+		var d1 := Vector3(cos(a1), 0, -sin(a1))
+		# 안쪽 (투명) → 가운데 (밝음) → 바깥 (투명): 두 띠
+		var rows := [[1.0 - 0.2 * e0, 1.0 - 0.2 * e1, 0.0], [0.96, 0.96, 0.8], [1.0, 1.0, 0.0]]
+		for b in 2:
+			var ra: Array = rows[b]
+			var rb: Array = rows[b + 1]
+			var q := [
+				[d0 * ra[0], Color(1, 1, 1, ra[2] * e0)],
+				[d0 * rb[0], Color(1, 1, 1, rb[2] * e0)],
+				[d1 * rb[1], Color(1, 1, 1, rb[2] * e1)],
+				[d1 * ra[1], Color(1, 1, 1, ra[2] * e1)],
+			]
+			for k in [0, 1, 2, 0, 2, 3]:
+				st.set_color(q[k][1])
+				st.add_vertex(q[k][0])
+	return st.commit()
 
 
 ## 장면에서 빠질 때 시간 배율을 되돌림 (예전 히트스톱이 남긴 느린 시간 방지)
