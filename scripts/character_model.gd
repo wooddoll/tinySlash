@@ -195,6 +195,8 @@ func setup(path: String, size := 1.0, weapon := "") -> void:
 		anim.animation_finished.connect(_on_finished)
 	if kenney and weapon.contains("/") and skeleton:
 		_attach_weapon(weapon)
+	if skeleton and anim and _bodies.is_empty():
+		_setup_plant()
 	set_base("idle")
 
 
@@ -288,6 +290,7 @@ func set_base(n: String) -> void:
 	if _base == n and anim and anim.current_animation == n:
 		return
 	_held = ""
+	_once = ""
 	_base = n
 	_play(n, 0.15)
 
@@ -296,6 +299,7 @@ func set_base(n: String) -> void:
 func play_once(n: String, speed := 1.0) -> void:
 	if _held != "":
 		return
+	_once = n if anim and anim.has_animation(_names.get(n, n)) else ""
 	_play(n, 0.06, speed)
 
 
@@ -320,40 +324,17 @@ func strike_time(n: String) -> float:
 	if _strike_cache.has(key):
 		return _strike_cache[key]
 	var bones := skeleton.get_bone_count()
-	var tracks := {}
-	for i in A.get_track_count():
-		var bi := skeleton.find_bone(str(A.track_get_path(i).get_subname(0)))
-		if bi < 0:
-			continue
-		if not tracks.has(bi):
-			tracks[bi] = {}
-		tracks[bi][A.track_get_type(i)] = i
+	var tracks := _tracks(A)
 	var prev := PackedVector3Array()
 	var best := 0.0
 	var best_t := A.length * 0.4
 	var steps := maxi(2, int(A.length * 60.0))
 	for f in steps + 1:
 		var t := A.length * f / steps
-		var glob: Array[Transform3D] = []
-		glob.resize(bones)
+		var glob := _globals(A, tracks, t)
 		var pts := PackedVector3Array()
 		pts.resize(bones)
 		for b in bones:
-			var rest := skeleton.get_bone_rest(b)
-			var pos := rest.origin
-			var rot := rest.basis.get_rotation_quaternion()
-			var sc := rest.basis.get_scale()
-			if tracks.has(b):
-				var d: Dictionary = tracks[b]
-				if d.has(Animation.TYPE_POSITION_3D):
-					pos = A.position_track_interpolate(d[Animation.TYPE_POSITION_3D], t)
-				if d.has(Animation.TYPE_ROTATION_3D):
-					rot = A.rotation_track_interpolate(d[Animation.TYPE_ROTATION_3D], t)
-				if d.has(Animation.TYPE_SCALE_3D):
-					sc = A.scale_track_interpolate(d[Animation.TYPE_SCALE_3D], t)
-			var local := Transform3D(Basis(rot).scaled(sc), pos)
-			var par := skeleton.get_bone_parent(b)
-			glob[b] = local if par < 0 else glob[par] * local
 			pts[b] = glob[b].origin
 		if f > 0:
 			var e := 0.0
@@ -368,12 +349,240 @@ func strike_time(n: String) -> float:
 	return hit
 
 
+## 동작의 트랙: 뼈 번호 → {트랙 종류 → 트랙 번호}
+func _tracks(A: Animation) -> Dictionary:
+	var tracks := {}
+	for i in A.get_track_count():
+		var bi := skeleton.find_bone(str(A.track_get_path(i).get_subname(0)))
+		if bi < 0:
+			continue
+		if not tracks.has(bi):
+			tracks[bi] = {}
+		tracks[bi][A.track_get_type(i)] = i
+	return tracks
+
+
+## 동작 A의 t초 자세에서 뼈 b의 부모 기준 변환 (트랙이 없으면 쉼 자세)
+func _local(A: Animation, tracks: Dictionary, b: int, t: float) -> Transform3D:
+	var rest := skeleton.get_bone_rest(b)
+	var pos := rest.origin
+	var rot := rest.basis.get_rotation_quaternion()
+	var sc := rest.basis.get_scale()
+	if tracks.has(b):
+		var d: Dictionary = tracks[b]
+		if d.has(Animation.TYPE_POSITION_3D):
+			pos = A.position_track_interpolate(d[Animation.TYPE_POSITION_3D], t)
+		if d.has(Animation.TYPE_ROTATION_3D):
+			rot = A.rotation_track_interpolate(d[Animation.TYPE_ROTATION_3D], t)
+		if d.has(Animation.TYPE_SCALE_3D):
+			sc = A.scale_track_interpolate(d[Animation.TYPE_SCALE_3D], t)
+	return Transform3D(Basis(rot).scaled(sc), pos)
+
+
+## 동작 A의 t초 자세에서 뼈마다 뼈대 기준 변환 (애니메이션을 틀지 않고 트랙으로 직접 계산)
+func _globals(A: Animation, tracks: Dictionary, t: float) -> Array[Transform3D]:
+	var glob: Array[Transform3D] = []
+	glob.resize(skeleton.get_bone_count())
+	for b in glob.size():
+		var local := _local(A, tracks, b, t)
+		var par := skeleton.get_bone_parent(b)
+		glob[b] = local if par < 0 else glob[par] * local
+	return glob
+
+
+# --- 발과 땅: 걷는 동작 빠르기를 실제 이동에 맞추고, 제자리 동작에서는 하체를 서 있는 자세로 고정 ---
+
+## 발 뼈 이름 (Quaternius 동물은 다리 끝 IK 뼈가 발 자리)
+const FOOT_RE := "(?i)(foot|shoe|paw|hoof|^ik.*leg)"
+## 이 동작들은 제자리에서 할 때 하체를 고정 (발을 앞뒤로 구르는 빙판 걸음을 막음)
+const PLANT := ["attack-melee-right", "holding-right-shoot", "cast", "hit"]
+## 걷는 동작 빠르기 한계 (실제 속도 / 동작 속도)
+const LOCO_MIN := 0.5
+const LOCO_MAX := 3.0
+
+static var _gait_cache := {}
+var _once := ""
+var _plant: FootPlant
+var _last_pos := Vector3.INF
+## 실제로 움직이는 빠르기 (월드 유닛/초, 부드럽게 거른 값)
+var speed := 0.0
+
+
+## 발 뼈들
+func _find_feet() -> PackedInt32Array:
+	var re := RegEx.create_from_string(FOOT_RE)
+	var out := PackedInt32Array()
+	for b in skeleton.get_bone_count():
+		var n := skeleton.get_bone_name(b)
+		var l := n.to_lower()
+		if re.search(n) and not l.contains("end") and not l.contains("pole") and not l.contains("leaf"):
+			out.append(b)
+	return out
+
+
+## 뼈대 공간 → 이 노드 공간 (모델 크기 포함)
+func _skel_to_self() -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var n: Node = skeleton
+	while n != null and n != self:
+		if n is Node3D:
+			xf = (n as Node3D).transform * xf
+		n = n.get_parent()
+	return xf
+
+
+## 걷는 동작이 땅을 딛고 나아가는 빠르기 (이 노드 공간 유닛/초, 원래 재생 빠르기). 모르면 -1.
+## 제자리 걷는 동작에서 딛은 발은 몸 아래를 뒤로 지나감: 발이 뒤로 가는 동안의 평균 빠르기 = 몸이 앞으로 가는 빠르기
+func gait_speed(n: String) -> float:
+	var real: String = _names.get(n, n)
+	if anim == null or skeleton == null or not anim.has_animation(real):
+		return -1.0
+	var A := anim.get_animation(real)
+	var key := "%s|%d" % [_path, A.get_instance_id()]
+	if _gait_cache.has(key):
+		return _gait_cache[key]
+	var feet := _find_feet()
+	var out := -1.0
+	if feet.size() > 0 and A.length > 0.05:
+		var tracks := _tracks(A)
+		var to := _skel_to_self()
+		var steps := maxi(8, int(A.length * 60.0))
+		var dt := A.length / steps
+		var path := []  # 발마다 위치들
+		for f in feet:
+			path.append(PackedVector3Array())
+		for i in steps + 1:
+			var g := _globals(A, tracks, dt * i)
+			for k in feet.size():
+				var arr: PackedVector3Array = path[k]
+				arr.append(to * g[feet[k]].origin)
+				path[k] = arr
+		# 발마다: 뒤로(-Z, 몸은 +Z를 봄) 간 거리 합 / 뒤로 가는 데 쓴 시간
+		var sum := 0.0
+		var cnt := 0
+		for arr in path:
+			var back := 0.0
+			var tb := 0.0
+			for i in steps:
+				var dz: float = (arr[i + 1] as Vector3).z - (arr[i] as Vector3).z
+				if dz < 0.0:
+					back -= dz
+					tb += dt
+			if tb > 0.0:
+				sum += back / tb
+				cnt += 1
+		if cnt > 0:
+			out = sum / cnt
+			if out < 0.05:
+				out = -1.0
+	_gait_cache[key] = out
+	return out
+
+
+## 걷는 중이면 동작 빠르기를 실제 이동 빠르기에 맞춤 (발이 미끄러지지 않게). 아니면 1
+func _loco_scale() -> float:
+	if _held != "" or _once != "" or not _base in ["walk", "sprint"]:
+		return 1.0
+	var g := gait_speed(_base)
+	if g <= 0.0:
+		return 1.0
+	return clampf(speed / g, LOCO_MIN, LOCO_MAX)
+
+
+func _track_speed(delta: float) -> void:
+	var p := global_position
+	if _last_pos != Vector3.INF and delta > 0.0:
+		var v := Vector2(p.x - _last_pos.x, p.z - _last_pos.z).length() / delta
+		speed = lerpf(speed, v, 1.0 - exp(-10.0 * delta))
+	_last_pos = p
+	if anim and _freeze_t <= 0.0:
+		anim.speed_scale = _loco_scale()
+	if _plant:
+		var want := 1.0 if _once in PLANT and _held == "" and speed < 0.3 else 0.0
+		_plant.weight = move_toward(_plant.weight, want, delta * 10.0)
+
+
+## 두 발 달린 몸: 두 발의 공통 조상(골반)부터 발끝까지를 서 있는 자세(idle 첫 프레임)로 고정할 준비
+func _setup_plant() -> void:
+	var feet := _find_feet()
+	var idle: String = _names.get("idle", "idle")
+	if feet.size() != 2 or not anim.has_animation(idle):
+		return
+	var up := {}
+	var b := feet[0]
+	while b >= 0:
+		up[b] = true
+		b = skeleton.get_bone_parent(b)
+	var hips := feet[1]
+	while hips >= 0 and not up.has(hips):
+		hips = skeleton.get_bone_parent(hips)
+	if hips < 0:
+		return
+	var lower := {hips: true}
+	for f in feet:
+		var c := f
+		while c != hips:
+			lower[c] = true
+			c = skeleton.get_bone_parent(c)
+		# 발 아래 (발가락)
+		var stack := [f]
+		while not stack.is_empty():
+			var x: int = stack.pop_back()
+			lower[x] = true
+			for ch in skeleton.get_bone_children(x):
+				stack.append(ch)
+	var A := anim.get_animation(idle)
+	var tracks := _tracks(A)
+	var fp := FootPlant.new()
+	fp.hips = hips
+	for x in lower:
+		fp.pose[x] = _local(A, tracks, x, 0.0)
+		if x != hips:
+			fp.bones.append(x)
+	for ch in skeleton.get_bone_children(hips):
+		if not lower.has(ch):
+			fp.upper.append(ch)
+	skeleton.add_child(fp)
+	_plant = fp
+
+
+## 시체가 뼈대를 맡을 때 하체 고정을 끔
+func stop_plant() -> void:
+	if _plant:
+		_plant.weight = 0.0
+		_plant.active = false
+
+
+## 하체 고정: 동작이 적용된 뒤 골반·다리를 서 있는 자세 쪽으로 섞음. 골반이 바뀐 만큼 윗몸(척추)을 되돌려
+## 윗몸 동작은 그대로 두고 발만 땅에 붙임
+class FootPlant extends SkeletonModifier3D:
+	var hips := -1
+	var bones: PackedInt32Array = []
+	var upper: PackedInt32Array = []
+	var pose := {}
+	var weight := 0.0
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		if weight <= 0.001:
+			return
+		var sk := get_skeleton()
+		var h_old := sk.get_bone_pose(hips)
+		var h_new := h_old.interpolate_with(pose[hips], weight)
+		sk.set_bone_pose(hips, h_new)
+		var fix := h_new.affine_inverse() * h_old
+		for c in upper:
+			sk.set_bone_pose(c, fix * sk.get_bone_pose(c))
+		for b in bones:
+			sk.set_bone_pose(b, sk.get_bone_pose(b).interpolate_with(pose[b], weight))
+
+
 ## 한 번 하고 마지막 자세로 멈춤 (쓰러짐)
 func hold(n: String) -> void:
 	if _held == n:
 		return
 	_held = n
 	_base = ""
+	_once = ""
 	_play(n, 0.06)
 
 
@@ -467,10 +676,11 @@ func _process(delta: float) -> void:
 			_shake = 0.0
 			model.position.x = 0.0
 			model.position.z = 0.0
-			anim.speed_scale = 1.0
+			anim.speed_scale = _loco_scale()
 			for i in _extra_anims.size():
 				_extra_anims[i].speed_scale = 0.85 + 0.12 * (i + 1)
 	rotation.y = lerp_angle(rotation.y, _yaw, 1.0 - exp(-14.0 * delta))
+	_track_speed(delta)
 	if _shadow:
 		_bob += delta * 2.6
 		var target := 0.0 if _held == "die" else hover + sin(_bob) * 0.08
@@ -498,6 +708,7 @@ func _play(n: String, blend: float, speed := 1.0) -> void:
 
 
 func _on_finished(_n: StringName) -> void:
+	_once = ""
 	if _base != "":
 		_play(_base, 0.15)
 

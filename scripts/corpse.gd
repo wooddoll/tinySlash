@@ -503,6 +503,7 @@ func _ragdoll(m: CharacterModel, dir: Vector3, c: Creature) -> bool:
 	if m.anim:
 		m.anim.pause()
 	m.set_process(false)
+	m.stop_plant()
 	_sk = sk
 	_sk_inv = sk.global_transform.affine_inverse()
 	_floor(m.global_position.y)

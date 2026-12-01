@@ -940,3 +940,31 @@ func test_corpse_pieces_from_models() -> void:
 	check(names.any(func(n: String) -> bool: return n.contains("head")), "ragdoll has a head body")
 	check(names.any(func(n: String) -> bool: return n.contains("pelvis") or n.contains("hips")), "ragdoll has a pelvis body")
 	gb.free()
+
+
+func test_gait_speed_and_foot_plant() -> void:
+	var CM = load("res://scripts/character_model.gd")
+	var m = CM.new()
+	m.setup("qhero/fighter")
+	if m.skeleton == null:  # 모델 파일이 없으면 건너뜀
+		m.free()
+		return
+	var w: float = m.gait_speed("walk")
+	var r: float = m.gait_speed("sprint")
+	check(w > 0.3 and w < 1.2, "walk gait speed is human-like (%.2f)" % w)
+	check(r > w * 1.5, "sprint gait is faster than walk (%.2f vs %.2f)" % [r, w])
+	check(m._plant != null, "two-legged hero gets a foot plant")
+	# 걷는 빠르기 맞춤: 실제 빠르기 / 동작 빠르기 (한계 안)
+	m.set_base("sprint")
+	m.speed = r * 2.0
+	check(absf(m._loco_scale() - 2.0) < 0.01, "sprint plays twice as fast when moving twice the gait speed")
+	m.speed = r * 10.0
+	eq(m._loco_scale(), CM.LOCO_MAX, "playback speed is capped")
+	m.play_once("attack-melee-right")
+	eq(m._loco_scale(), 1.0, "one-shot actions keep their own speed")
+	m.free()
+	var wolf = CM.new()
+	wolf.setup("animals/wolf")
+	check(wolf._plant == null, "four-legged wolf gets no foot plant")
+	check(wolf.gait_speed("walk") > 0.0, "wolf walk speed is measured from its leg IK bones")
+	wolf.free()
