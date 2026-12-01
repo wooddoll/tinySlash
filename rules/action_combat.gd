@@ -74,6 +74,10 @@ const WAKE_RANGE := 6.5
 const NOTICE_EXTRA := 3.0
 const IDLE_WANDER := 1.4
 const IDLE_PACE := 0.3
+## 순찰: 잠든 몬스터가 제자리와 순찰 끝을 오가는 빠르기(속도 배수)와 양 끝에서 쉬는 시간
+const PATROL_PACE := 0.4
+const PATROL_REST_MIN := 2.0
+const PATROL_REST_MAX := 4.5
 ## 동료가 플레이어 곁에 머무는 거리
 const FOLLOW_DIST := 1.4
 
@@ -133,6 +137,10 @@ class Actor:
 	var look := Vector2.ZERO
 	## 이 몬스터의 공격 준비 시간 (0이면 MONSTER_WINDUP). 공격 동작이 닿는 순간과 맞춤
 	var windup := 0.0
+	## 순찰 끝 (INF면 순찰 안 함): 잠든 동안 home과 이곳을 오감
+	var patrol := Vector2.INF
+	var patrol_out := true
+	var patrol_rest := 0.0
 
 	func _init(cr: Creature, p: Vector2) -> void:
 		c = cr
@@ -1002,6 +1010,9 @@ func _idle(a: Actor, near: Actor, nd: float, delta: float) -> void:
 		a.idle_goal = Vector2.INF
 		a.facing = a.facing.slerp((near.pos - a.pos).normalized(), 1.0 - exp(-4.0 * delta))
 		return
+	if a.patrol != Vector2.INF:
+		_patrol(a, delta)
+		return
 	a.idle_t -= delta
 	if a.idle_t <= 0.0:
 		a.idle_t = randf_range(2.5, 5.5)
@@ -1019,6 +1030,22 @@ func _idle(a: Actor, near: Actor, nd: float, delta: float) -> void:
 			a.move = to.normalized() * IDLE_PACE
 	elif a.look != Vector2.ZERO:
 		a.facing = a.facing.slerp(a.look, 1.0 - exp(-2.5 * delta)).normalized()
+
+
+## 순찰: 제자리 ↔ 순찰 끝을 천천히 오가고, 양 끝에서 잠깐 두리번거림
+func _patrol(a: Actor, delta: float) -> void:
+	if a.patrol_rest > 0.0:
+		a.patrol_rest -= delta
+		if a.look != Vector2.ZERO:
+			a.facing = a.facing.slerp(a.look, 1.0 - exp(-2.5 * delta)).normalized()
+		return
+	var goal := a.patrol if a.patrol_out else a.home
+	if a.pos.distance_to(goal) < 0.35:
+		a.patrol_out = not a.patrol_out
+		a.patrol_rest = randf_range(PATROL_REST_MIN, PATROL_REST_MAX)
+		a.look = Vector2.from_angle(randf() * TAU)
+		return
+	a.move = steer(a, goal) * PATROL_PACE
 
 
 ## 몸 너비(양옆 RADIUS)로 막히지 않고 곧장 갈 수 있는지

@@ -130,6 +130,12 @@ var members: Array = []
 var foe_spots: Array = []
 ## 이미 "몬스터 발견!"을 알린 방
 var _woke := {}
+## 순찰하는 몬스터 [Actor, 모델]: 안개 대신 지금 보이는 칸에 있을 때만 보임
+var _patrollers: Array = []
+## 지금 주인공 칸에서 보이는 칸
+var _vis_now := {}
+const PATROL_CHANCE := 0.4
+const PATROL_REACH := 7
 var _level_poll := 0.0
 var rest_label: RichTextLabel
 var rest_roll: Button
@@ -860,6 +866,7 @@ func _update_selection() -> void:
 # =====================================================================
 
 func _process(delta: float) -> void:
+	_show_patrollers()
 	if _regen_in > 0.0:
 		_regen_in -= delta
 		if _regen_in <= 0.0:
@@ -1163,6 +1170,7 @@ func _start_action() -> void:
 			continue
 		var m: Node3D = action.add_foe(spot[1], spot[2], spot[3])
 		_fog_add(spot[2], [m])
+	_assign_patrols()
 	action.message.connect(_toast)
 	action.party_changed.connect(_party_from_action)
 	action.fight_over.connect(_on_fight_over)
@@ -1381,13 +1389,78 @@ static func line_clear(d: Dungeon, a: Vector2i, b: Vector2i) -> bool:
 
 
 func _reveal(c: Vector2i) -> void:
+	_vis_now.clear()
 	for n in visible_from(dungeon, c):
+		_vis_now[n] = true
+	for n in _vis_now:
 		if seen.has(n):
 			continue
 		seen[n] = true
 		if exploring:
 			for e in _fog_index.get(n, []):
 				_fog_show(e, true)
+
+
+# --- 순찰 ---
+
+## 몬스터가 있는 방마다 PATROL_CHANCE로 한 마리를 골라 방 밖 통로 끝까지 오가게 함
+func _assign_patrols() -> void:
+	_patrollers.clear()
+	var by_room := {}
+	for a in action.ac.actors:
+		if a.brain == "monster" and a.room >= 0 and action.views.has(a):
+			if not by_room.has(a.room):
+				by_room[a.room] = []
+			by_room[a.room].append(a)
+	for r in by_room:
+		if randf() >= PATROL_CHANCE:
+			continue
+		var end := patrol_end(dungeon, r)
+		if end == Vector2i(-1, -1):
+			continue
+		var a: ActionCombat.Actor = by_room[r].pick_random()
+		a.patrol = Vector2(end) + Vector2(0.5, 0.5)
+		a.patrol_rest = randf_range(0.5, ActionCombat.PATROL_REST_MAX)
+		_patrollers.append([a, action.views[a].model])
+
+
+## 방 r 밖으로 나가 통로를 따라 가장 멀리(PATROL_REACH걸음 안, 3걸음 이상) 간 칸. 없으면 (-1, -1)
+static func patrol_end(d: Dungeon, r: int) -> Vector2i:
+	var rect: Rect2i = d.rooms[r].rect
+	var dist := {}
+	var queue: Array[Vector2i] = []
+	for y in range(rect.position.y - 1, rect.end.y + 1):
+		for x in range(rect.position.x - 1, rect.end.x + 1):
+			var c := Vector2i(x, y)
+			if rect.has_point(c) or not d.is_walkable(c) or d.room_at(c) >= 0:
+				continue
+			dist[c] = 1
+			queue.append(c)
+	var best := Vector2i(-1, -1)
+	var bd := 2
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_front()
+		if dist[c] > bd:
+			bd = dist[c]
+			best = c
+		if dist[c] >= PATROL_REACH:
+			continue
+		for n in [c + Vector2i.LEFT, c + Vector2i.RIGHT, c + Vector2i.UP, c + Vector2i.DOWN]:
+			if not dist.has(n) and d.is_walkable(n) and d.room_at(n) < 0 and not rect.has_point(n):
+				dist[n] = dist[c] + 1
+				queue.append(n)
+	return best
+
+
+## 순찰 중인 (잠든) 몬스터는 지금 보이는 칸에 있을 때만 보임. 깨면 늘 보임
+func _show_patrollers() -> void:
+	if not exploring or action == null:
+		return
+	for p in _patrollers:
+		var a: ActionCombat.Actor = p[0]
+		if not is_instance_valid(p[1]) or a.awake or not a.alive():
+			continue
+		(p[1] as Node3D).visible = _vis_now.has(Vector2i(floori(a.pos.x), floori(a.pos.y)))
 
 
 # --- 쉼터: 긴 휴식과 저장 (rules 3.6, 5.3) ---

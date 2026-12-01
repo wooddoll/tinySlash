@@ -857,3 +857,25 @@ func test_monster_windup_follows_its_attack_animation() -> void:
 		var length: float = m.anim.get_animation(m._names["attack-melee-right"]).length
 		check(s > 0.2 and s < length * 0.6, "strike lands mid-swing (%.2f of %.2f)" % [s, length])
 	m.free()
+
+
+func test_sleeping_patroller_walks_out_and_back() -> void:
+	var d := Dungeon.new(30, 8)
+	for y in range(1, 7):
+		for x in range(1, 29):
+			d.set_tile(Vector2i(x, y), Dungeon.Tile.FLOOR)
+	var ac := ActionCombat.new(d, Dice.new(1))
+	ac.add(pc("fighter"), Vector2(2.5, 3.5), "player")
+	var g := ac.add(foe(), Vector2(20.5, 3.5), "monster")
+	g.patrol = Vector2(26.5, 3.5)
+	var reached_end := false
+	var back_home := false
+	for i in 60 * 40:
+		ac.tick(1.0 / 60.0)
+		if g.pos.distance_to(g.patrol) < 0.5:
+			reached_end = true
+		if reached_end and g.pos.distance_to(g.home) < 0.5:
+			back_home = true
+	check(not g.awake, "still asleep while patrolling")
+	check(reached_end, "walks to the end of its beat")
+	check(back_home, "and comes back")

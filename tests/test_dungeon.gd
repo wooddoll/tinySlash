@@ -478,3 +478,20 @@ func test_foes_keep_away_from_entrances() -> void:
 	print("  foes near entrance: %d / %d" % [near, total])
 	check(total > 0, "some encounters")
 	check(near * 10 <= total, "at most 10%% of foes stand right by an entrance (%d / %d)" % [near, total])
+
+
+func test_patrol_end_leaves_the_room() -> void:
+	var found := 0
+	var rooms := 0
+	var DV = load("res://scripts/dungeon_view.gd")
+	for s in 10:
+		var d := DungeonGenerator.generate(params(DungeonParams.Algorithm.BSP, s))
+		for r in d.rooms:
+			rooms += 1
+			var e: Vector2i = DV.patrol_end(d, r.id)
+			if e == Vector2i(-1, -1):
+				continue
+			found += 1
+			check(d.is_walkable(e), "end is walkable")
+			check(d.room_at(e) < 0, "end is outside any room")
+	check(found > rooms / 4, "most rooms have a corridor beat (%d / %d)" % [found, rooms])
