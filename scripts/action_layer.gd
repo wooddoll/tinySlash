@@ -43,6 +43,11 @@ func setup(d: Dungeon, blocked: Dictionary) -> void:
 	ac.event.connect(_on_event)
 
 
+## 시체 물리용: 칸의 바닥 높이, 벽이면 INF
+func _ground(cell: Vector2i) -> float:
+	return dungeon.get_height(cell) if dungeon.is_walkable(cell) else INF
+
+
 func _cell_pos(p: Vector2) -> Vector3:
 	return Vector3(p.x, dungeon.get_height(Vector2i(floori(p.x), floori(p.y))), p.y)
 
@@ -98,6 +103,7 @@ func _attach(a: ActionCombat.Actor, m: CharacterModel, enemy: bool) -> void:
 	var v := {"model": m}
 	# 몬스터: 공격 동작이 닿는 순간 = 실제로 맞는 순간 (준비 시간과 동작 빠르기를 함께 맞춤)
 	if enemy:
+		Corpse.warm(m, a.c)
 		var s := m.strike_time(attack_anim(a))
 		if s > 0.0:
 			var k := clampf(s / TELL, ATK_SPEED_MIN, ATK_SPEED_MAX)
@@ -218,7 +224,7 @@ func _read_input() -> void:
 func _sync_view(a: ActionCombat.Actor, delta: float) -> void:
 	var v: Dictionary = views[a]
 	var m: CharacterModel = v.model
-	# 죽은 몸은 연출(밀려 넘어짐, 가라앉음)이 위치를 맡음
+	# 죽은 몸은 연출(밀려 넘어짐, 시체)이 위치를 맡음
 	if a != player and a.state != "dead":
 		var target := _cell_pos(a.pos)
 		m.position.x = a.pos.x
@@ -396,21 +402,23 @@ func _on_event(ev: Dictionary) -> void:
 			message.emit("%s 쓰러짐!" % a.c.display_name)
 		"death":
 			_clear_telegraph(a)
-			if m:
+			var kd: Vector2 = _hit_dir.get(a, Vector2.ZERO)
+			if m and a.c.team != 0:
+				# 몬스터는 종류에 맞는 시체를 남김 (corpse.gd). 모델은 시체가 맡고 이 화면의 관리에서 뺌
+				(views[a].bar as Node3D).visible = false
+				views.erase(a)
+				Corpse.make(self, m, a.c, kd, _ground)
+				match Corpse.kind_of(a.c):
+					"bones": Sfx.play(self, "bone")
+					"scrap": Sfx.play(self, "plate")
+			elif m:
 				m.hold("die")
 				# 마지막 일격 방향으로 몸이 밀려 넘어짐
-				var kd: Vector2 = _hit_dir.get(a, Vector2.ZERO)
 				if kd != Vector2.ZERO:
 					var kt := create_tween()
 					kt.tween_property(m, "position", m.position + Vector3(kd.x, 0, kd.y) * DEATH_SLIDE, 0.28).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 			if a.c.team != 0 and not ac.fighting():
 				_finish_slowmo()
-				var tw := create_tween()
-				tw.tween_interval(1.6)
-				tw.tween_property(m, "position:y", m.position.y - 1.2, 1.2)
-				tw.tween_callback(func() -> void:
-					views.erase(a)
-					m.queue_free())
 			Sfx.play(self, "death")
 		"wake":
 			_reveal(a)

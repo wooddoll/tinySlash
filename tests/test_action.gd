@@ -904,3 +904,39 @@ func test_melee_release_emits_slash() -> void:
 	eq(slashes.size(), 1, "one slash trail per swing")
 	check(slashes[0].hit, "the slash connected")
 	check(slashes[0].reach > 0.5, "reach is given")
+
+
+func test_corpse_kind_by_creature() -> void:
+	eq(Corpse.kind_of(foe("skeleton")), "bones", "skeleton scatters into bones")
+	eq(Corpse.kind_of(foe("animated_armor")), "scrap", "armor falls apart")
+	eq(Corpse.kind_of(foe("winterscion")), "splinter", "plant splinters")
+	eq(Corpse.kind_of(foe("goblin_warrior")), "ragdoll", "goblin ragdolls")
+	eq(Corpse.kind_of(foe("wolf")), "ragdoll", "wolf ragdolls")
+	eq(Corpse.kind_of(foe("specter")), "fade", "specter fades away")
+	eq(Corpse.kind_of(foe("shadow")), "fade", "shadow fades away")
+	eq(Corpse.kind_of(foe("swarm_rats")), "lie", "swarm just lies down")
+
+
+func test_corpse_pieces_from_models() -> void:
+	var CM = load("res://scripts/character_model.gd")
+	var sk = CM.new()
+	sk.setup("dark/skeleton")
+	if sk.skeleton == null:  # 모델 파일이 없으면 건너뜀
+		sk.free()
+		return
+	var bones: Array = Corpse._shatter_data(sk, "bones")
+	check(bones.size() >= 10 and bones.size() <= 20, "skeleton breaks into 10..20 pieces (got %d)" % bones.size())
+	sk.free()
+	var gb = CM.new()
+	gb.setup("qhero/puglin")
+	if gb.skeleton == null:
+		gb.free()
+		return
+	var rag: Array = Corpse._rag_data(gb)
+	check(rag.size() >= 8 and rag.size() <= Corpse.SPLIT.ragdoll[0], "goblin ragdoll has 8..14 bodies (got %d)" % rag.size())
+	var names := []
+	for g in rag:
+		names.append(gb.skeleton.get_bone_name(g.bone).to_lower())
+	check(names.any(func(n: String) -> bool: return n.contains("head")), "ragdoll has a head body")
+	check(names.any(func(n: String) -> bool: return n.contains("pelvis") or n.contains("hips")), "ragdoll has a pelvis body")
+	gb.free()
