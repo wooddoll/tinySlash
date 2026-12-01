@@ -1,6 +1,7 @@
 ## 다른 뼈대로 동작 옮기기 (방향 맞추기 방식).
 ## 뼈마다 "이 뼈에서 자식 관절을 향하는 방향"을 원본과 같게 돌려서, 쉬는 자세(T자/A자)가 달라도 옮겨집니다.
 ## 비틀림(뼈 축 회전)은 옮기지 않습니다. 손·머리처럼 자식이 없는 뼈는 쉬는 자세 그대로 따라갑니다.
+## 단 twist에 적은 뼈(손 등)는 옆 방향(검지 뿌리 → 새끼 뿌리)도 원본과 같게 돌려 비틀림까지 옮깁니다 (칼 쥔 손목).
 extends RefCounted
 
 const FPS := 30.0
@@ -9,7 +10,7 @@ const FPS := 30.0
 ## hips: [대상 골반, 원본 골반, 대상 위쪽 뼈, 원본 위쪽 뼈, 대상 왼허벅지, 원본 왼허벅지, 대상 오른허벅지, 원본 오른허벅지]
 ## src_skel_path / tgt_track_prefix: 원본 동작의 트랙 앞부분, 새 동작의 트랙 앞부분("경로/Skeleton3D")
 static func retarget(src_skel: Skeleton3D, src_anim: Animation, src_prefix: String,
-		tgt_skel: Skeleton3D, tgt_prefix: String, map: Array, hips: Array, no_yaw := true) -> Animation:
+		tgt_skel: Skeleton3D, tgt_prefix: String, map: Array, hips: Array, no_yaw := true, twist := {}) -> Animation:
 	var src_root := _root_xf(src_skel)
 	var tgt_root := _root_xf(tgt_skel)
 	# 원본 트랙: 뼈 이름 → [회전 트랙, 위치 트랙]
@@ -95,10 +96,33 @@ static func retarget(src_skel: Skeleton3D, src_anim: Animation, src_prefix: Stri
 						var q := _arc(d_t, d_s)
 						var g: Transform3D = cur[b]
 						_set_global(tgt_skel, tgt_root, b, Transform3D(Basis(q) * g.basis, g.origin))
+						if twist.has(m[0]):
+							_twist(tgt_skel, tgt_root, src_skel, s_now, align, b, d_s, twist[m[0]])
 			out.rotation_track_insert_key(tracks[b], time, tgt_skel.get_bone_pose_rotation(b))
 	_reset(src_skel)
 	_reset(tgt_skel)
 	return out
+
+
+## 뼈 b를 축 d로 돌려, 대상 옆 방향(tw[0] → tw[1])이 원본 옆 방향(tw[2] → tw[3])과 같은 쪽을 보게 함
+static func _twist(tgt_skel: Skeleton3D, tgt_root: Transform3D, src_skel: Skeleton3D, s_now: Array, align: Quaternion,
+		b: int, d: Vector3, tw: Array) -> void:
+	var ta := tgt_skel.find_bone(tw[0])
+	var tb := tgt_skel.find_bone(tw[1])
+	var sa := src_skel.find_bone(tw[2])
+	var sb := src_skel.find_bone(tw[3])
+	if ta < 0 or tb < 0 or sa < 0 or sb < 0:
+		return
+	var cur := _globals(tgt_skel, tgt_root)
+	var side_t: Vector3 = cur[ta].origin - cur[tb].origin
+	var side_s: Vector3 = Basis(align) * (s_now[sa].origin - s_now[sb].origin)
+	side_t = (side_t - d * side_t.dot(d))
+	side_s = (side_s - d * side_s.dot(d))
+	if side_t.length() < 1e-5 or side_s.length() < 1e-5:
+		return
+	var ang := side_t.normalized().signed_angle_to(side_s.normalized(), d)
+	var g: Transform3D = cur[b]
+	_set_global(tgt_skel, tgt_root, b, Transform3D(Basis(d, ang) * g.basis, g.origin))
 
 
 static func _root_xf(sk: Skeleton3D) -> Transform3D:

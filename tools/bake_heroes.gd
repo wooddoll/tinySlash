@@ -99,6 +99,8 @@ const SRC_BONES := {
 		"thigh_{x}": "B_{X}_Thigh", "calf_{x}": "B_{X}_Calf", "foot_{x}": "B_{X}_Foot", "ball_{x}": "B_{X}_Toe0",
 	},
 }
+## 손 비틀림 기준 (원본 검지 뿌리, 새끼 뿌리)
+const TWIST_SRC := {"ual": ["DEF-f_index.01.{X}", "DEF-f_pinky.01.{X}"], "rpg": ["B_{X}_Finger1", "B_{X}_Finger4"]}
 const CHAIN := [
 	["spine_01", "spine_02"], ["spine_02", "spine_03"], ["spine_03", "neck_01"], ["neck_01", "Head"],
 	["clavicle_{x}", "upperarm_{x}"], ["upperarm_{x}", "lowerarm_{x}"], ["lowerarm_{x}", "hand_{x}"], ["hand_{x}", "middle_01_{x}"],
@@ -425,7 +427,12 @@ func _anim(sk: Skeleton3D, prefix: String, spec: Array) -> Animation:
 				map.append([a, _side(bones[c[0]], x), b, _side(bones[c[1]], x)])
 	var hips := ["pelvis", bones["pelvis"], "spine_03", bones["spine_03"],
 		"thigh_l", _side(bones["thigh_{x}"], "l"), "thigh_r", _side(bones["thigh_{x}"], "r")]
-	var out := Retarget.retarget(src[1], src_anim, src[3], sk, prefix, map, hips)
+	# 손은 비틀림까지 (칼날이 손목과 함께 돌게): 검지 뿌리 → 새끼 뿌리 방향을 맞춤
+	var twist := {}
+	for x in ["l", "r"]:
+		if sk.find_bone("index_01_" + x) >= 0 and sk.find_bone("pinky_01_" + x) >= 0:
+			twist["hand_" + x] = ["index_01_" + x, "pinky_01_" + x, _side(TWIST_SRC[spec[0]][0], x), _side(TWIST_SRC[spec[0]][1], x)]
+	var out := Retarget.retarget(src[1], src_anim, src[3], sk, prefix, map, hips, true, twist)
 	# 골반이 흘러가지 않게 (자리는 게임이 정함)
 	for t in out.get_track_count():
 		if out.track_get_type(t) == Animation.TYPE_POSITION_3D and String(out.track_get_path(t)) == prefix + ":pelvis":
