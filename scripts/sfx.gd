@@ -16,6 +16,16 @@ const GROUPS := {
 			"impact-sounds/impactPunch_heavy_002"], 2.0],
 	"miss": [["impact-sounds/impactSoft_medium_000", "impact-sounds/impactSoft_medium_001",
 			"impact-sounds/impactSoft_medium_002"], -6.0],
+	# 타격감 (2026-12-01): 맞은 몸에 따라 겹쳐 트는 소리. 살 = 베임 + 둔탁, 뼈 = 딱딱, 쇠 = 철판, 막힘 = 쇳소리
+	"flesh": [["rpg-audio/knifeSlice", "rpg-audio/knifeSlice2", "rpg-audio/chop"], -1.0],
+	"thud": [["impact-sounds/impactPunch_medium_000", "impact-sounds/impactPunch_medium_001",
+			"impact-sounds/impactPunch_medium_002", "impact-sounds/impactPunch_medium_003"], -2.0],
+	"bone": [["impact-sounds/impactWood_medium_000", "impact-sounds/impactWood_medium_001",
+			"impact-sounds/impactWood_medium_002"], -1.0],
+	"plate": [["impact-sounds/impactPlate_medium_000", "impact-sounds/impactPlate_medium_001",
+			"impact-sounds/impactPlate_medium_002"], -2.0],
+	"clang": [["impact-sounds/impactMetal_light_000", "impact-sounds/impactMetal_light_001",
+			"impact-sounds/impactMetal_light_002"], -5.0],
 	"death": [["impact-sounds/impactSoft_heavy_000", "impact-sounds/impactSoft_heavy_001",
 			"impact-sounds/impactSoft_heavy_002"], 0.0],
 	"heal": [["interface-sounds/maximize_006", "interface-sounds/maximize_008"], -4.0],
@@ -69,6 +79,41 @@ static func play(node: Node, group: String, volume_db := 0.0, pitch_jitter := 0.
 	p.finished.connect(p.queue_free)
 	# 장면 _ready 중에는 루트에 바로 붙일 수 없어서 미룸
 	node.get_tree().root.add_child.call_deferred(p)
+
+
+static var _dirs := {}
+
+## 폴더 안 소리(.ogg/.wav/.mp3) 중 하나를 틉니다. 폴더가 없거나 비었으면 조용히 넘어감 (받은 팩이 없을 때)
+static func play_dir(node: Node, dir: String, volume_db := 0.0, pitch_jitter := 0.08, pitch := 1.0) -> bool:
+	AudioSettings.ensure()
+	if muted or node == null or not node.is_inside_tree():
+		return false
+	if not _dirs.has(dir):
+		var files: Array[String] = []
+		var da := DirAccess.open(dir)
+		if da:
+			for f in da.get_files():
+				var base := f.trim_suffix(".import")
+				if base.get_extension() in ["ogg", "wav", "mp3"] and not files.has(dir.path_join(base)):
+					files.append(dir.path_join(base))
+		_dirs[dir] = files
+	var list: Array = _dirs[dir]
+	if list.is_empty():
+		return false
+	var file: String = list[randi() % list.size()]
+	if not _streams.has(file):
+		_streams[file] = load(file)
+	if _streams[file] == null:
+		return false
+	var p := AudioStreamPlayer.new()
+	p.stream = _streams[file]
+	p.volume_db = volume_db
+	p.pitch_scale = pitch + randf_range(-pitch_jitter, pitch_jitter)
+	p.bus = "SFX"
+	p.autoplay = true
+	p.finished.connect(p.queue_free)
+	node.get_tree().root.add_child.call_deferred(p)
+	return true
 
 
 ## 노드 아래 모든 버튼에 클릭 소리

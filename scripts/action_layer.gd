@@ -352,13 +352,20 @@ func _on_event(ev: Dictionary) -> void:
 				tm.flash(Color(1, 1, 1) if ours else Color(1, 0.15, 0.1))
 				if ev.damage > 0:
 					_punch(tm, 1.18 if ev.crit else 1.1)
+					# 경직: 맞은 몸은 잠깐 멈춰 떨고, 때린 몸도 같이 멈칫 (근접만, 둘만 멈추고 세상은 그대로)
+					var stop := HITSTOP_CRIT if ev.crit else HITSTOP
+					tm.freeze(stop, 0.035 if ev.crit else 0.022)
+					if m and not ev.get("ranged", false) and a.pos.distance_to(t.pos) < 3.0:
+						m.freeze(stop * 0.8)
 					_spark(tm.global_position + Vector3(0, 0.7, 0), Color(1, 0.85, 0.3) if ev.crit else Color(1, 0.95, 0.8), 0.9 if ev.crit else 0.6)
 				if t.state == "stun":
 					tm.play_once("hit")
 				_popup(tm, str(ev.damage) + ("!" if ev.crit else ""),
 					Color(1, 0.85, 0.2) if ev.crit else (Color(0.75, 0.75, 0.75) if ev.blocked else
 						(Color(1, 0.35, 0.3) if t.c.team == 0 else Color(1, 1, 1))), 1.4 if ev.crit else 1.0)
-			Sfx.play(self, "crit" if ev.crit else ("miss" if ev.blocked else "hit"))
+			_hit_sound(t, ev)
+			if ev.damage > 0 and not ev.blocked:
+				_groan(t, ev.crit or t.c.hp <= 0)
 			if camera_rig and camera_rig.has_method("shake"):
 				if t == player and ev.damage > 0:
 					camera_rig.shake(0.25)
@@ -405,6 +412,57 @@ func _exit_tree() -> void:
 
 
 ## 맞은 몸이 순간 커졌다 돌아옴
+const HITSTOP := 0.07
+const HITSTOP_CRIT := 0.12
+
+
+## 맞은 몸에 따라 소리를 겹침: 살(베임 + 둔탁), 뼈(딱딱), 쇠(철판). 막히면 쇳소리 또는 둔한 소리
+func _hit_sound(t: ActionCombat.Actor, ev: Dictionary) -> void:
+	var body := body_of(t.c)
+	if ev.blocked or ev.damage <= 0:
+		Sfx.play(self, "clang" if body != "flesh" or t.c.ac() >= 16 else "miss")
+		return
+	match body:
+		"metal":
+			Sfx.play(self, "plate")
+		"bone":
+			Sfx.play(self, "bone")
+		_:
+			Sfx.play(self, "flesh")
+	Sfx.play(self, "crit" if ev.crit else "thud", -2.0 if body == "flesh" else -6.0)
+
+
+## 신음 소리 폴더 (CC0 팩을 tools/fetch_voices.sh로 받아 둠. 없으면 소리 없이 넘어감)
+const GROAN_PC := "res://assets/oga/hurt"
+const GROAN_MONSTER := "res://assets/oga/monster"
+## 한 몸이 너무 자주 신음하지 않게 (초)
+const GROAN_GAP := 0.7
+var _groan_at := {}
+
+
+## 맞으면 신음: 사람(파티·사람형)은 사람 소리, 나머지는 몬스터 소리. 큰 피해·쓰러짐이면 늘, 아니면 가끔
+func _groan(t: ActionCombat.Actor, big: bool) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(_groan_at.get(t, -10.0)) < GROAN_GAP:
+		return
+	if not big and randf() > 0.6:
+		return
+	_groan_at[t] = now
+	var human: bool = t.c.stats.is_pc or t.c.stats.creature_type == "humanoid"
+	# 몸집이 작으면 높게, 크면 낮게
+	var pitch := 1.0 + (Rules.Size.MEDIUM - t.c.stats.size) * 0.12
+	Sfx.play_dir(self, GROAN_PC if human else GROAN_MONSTER, -3.0, 0.08, clampf(pitch, 0.7, 1.3))
+
+
+## 맞는 소리 재질: 구조물(갑옷 등) = 쇠, 해골 = 뼈, 나머지 = 살
+static func body_of(c: Creature) -> String:
+	if c.stats.creature_type == "construct":
+		return "metal"
+	if c.stats.id.begins_with("skeleton") or c.stats.model == "dark/skeleton":
+		return "bone"
+	return "flesh"
+
+
 func _punch(m: Node3D, amount: float) -> void:
 	var base := Vector3.ONE * (m.get_meta("base_scale", m.scale.x) as float)
 	if not m.has_meta("base_scale"):

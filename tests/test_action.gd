@@ -879,3 +879,10 @@ func test_sleeping_patroller_walks_out_and_back() -> void:
 	check(not g.awake, "still asleep while patrolling")
 	check(reached_end, "walks to the end of its beat")
 	check(back_home, "and comes back")
+
+
+func test_hit_sound_body() -> void:
+	var AL = load("res://scripts/action_layer.gd")
+	eq(AL.body_of(foe("goblin_warrior")), "flesh", "goblin is flesh")
+	eq(AL.body_of(foe("skeleton")), "bone", "skeleton is bone")
+	eq(AL.body_of(foe("animated_armor")), "metal", "animated armor is metal")

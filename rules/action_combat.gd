@@ -35,6 +35,8 @@ const DODGE_COOLDOWN := 0.45
 const DODGE_BUFFER := 0.3
 ## 맞으면 잠깐 굳음
 const HITSTUN := 0.22
+## 몬스터는 맞으면 더 오래 휘청임 (타격감, 2026-12-01)
+const MONSTER_HITSTUN := 0.34
 ## 근접 공격 범위: 기본 + 칸당 거리, 앞쪽 부채꼴 (cos)
 const MELEE_BASE := 0.85
 const MELEE_PER_REACH := 0.6
@@ -614,8 +616,8 @@ func strike(a: Actor, b: Actor, w: WeaponData) -> Dictionary:
 	b.knock = push * (0.5 if armored else 2.5 if b.c.stats.size <= Rules.Size.MEDIUM else 0.8)
 	if not armored and b.state in ["idle", "windup", "recover"] and res.dealt > 0 and (b.c.stats.size <= Rules.Size.MEDIUM or crit):
 		b.state = "stun"
-		b.t = HITSTUN
-	var ev := {"type": "hit", "actor": a, "target": b, "damage": res.dealt, "crit": crit, "blocked": not full,
+		b.t = HITSTUN if b.c.stats.is_pc else MONSTER_HITSTUN
+	var ev := {"type": "hit", "actor": a, "target": b, "damage": res.dealt, "crit": crit, "blocked": not full, "ranged": w.ranged,
 		"roll": total, "ac": b.c.ac()}
 	event.emit(ev)
 	if b.c.hp <= 0:

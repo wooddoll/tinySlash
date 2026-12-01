@@ -442,7 +442,34 @@ func flash(color := Color(1, 0.15, 0.1)) -> void:
 	tw.tween_property(_flash_mat, "albedo_color:a", 0.0, 0.25)
 
 
+## 맞는 순간 경직: 동작을 t초 멈추고 몸을 잘게 떪 (shake: 떨림 폭). 때린 쪽은 shake 0으로 멈추기만
+func freeze(t: float, shake := 0.0) -> void:
+	if anim == null:
+		return
+	_freeze_t = maxf(_freeze_t, t)
+	_shake = maxf(_shake, shake)
+	anim.speed_scale = 0.0
+	for ap in _extra_anims:
+		ap.speed_scale = 0.0
+
+
+var _freeze_t := 0.0
+var _shake := 0.0
+
+
 func _process(delta: float) -> void:
+	if _freeze_t > 0.0:
+		_freeze_t -= delta
+		if _shake > 0.0:
+			model.position.x = randf_range(-_shake, _shake)
+			model.position.z = randf_range(-_shake, _shake)
+		if _freeze_t <= 0.0:
+			_shake = 0.0
+			model.position.x = 0.0
+			model.position.z = 0.0
+			anim.speed_scale = 1.0
+			for i in _extra_anims.size():
+				_extra_anims[i].speed_scale = 0.85 + 0.12 * (i + 1)
 	rotation.y = lerp_angle(rotation.y, _yaw, 1.0 - exp(-14.0 * delta))
 	if _shadow:
 		_bob += delta * 2.6
