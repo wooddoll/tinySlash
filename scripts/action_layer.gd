@@ -23,7 +23,7 @@ var player: ActionCombat.Actor
 var camera_rig: Node3D
 ## 멈춤 (창이 떠 있을 때)
 var paused := false
-## Actor → {"model", "bar", "fill", "ring"}
+## Actor → {"model", "bar", "fill"}
 var views := {}
 ## 투사체 id → 노드
 var shot_views := {}
@@ -95,25 +95,6 @@ func _attach(a: ActionCombat.Actor, m: CharacterModel, enemy: bool) -> void:
 	bar.visible = not enemy
 	v.bar = bar
 	v.fill = fill
-	# 공격 예고: 발밑 붉은 원 (근접 범위)
-	if enemy:
-		var ring := MeshInstance3D.new()
-		var disc := CylinderMesh.new()
-		var r := ActionCombat.reach_of(a.weapon) if not ActionCombat.is_ranged(a.weapon) else 0.6
-		disc.top_radius = r
-		disc.bottom_radius = r
-		disc.height = 0.02
-		ring.mesh = disc
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(1, 0.1, 0.05, 0.35)
-		ring.material_override = mat
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ring.position.y = 0.04
-		ring.visible = false
-		m.add_child(ring)
-		v.ring = ring
 	views[a] = v
 
 
@@ -222,8 +203,6 @@ func _sync_view(a: ActionCombat.Actor, delta: float) -> void:
 		m.position.y = lerpf(m.position.y, target.y, 1.0 - exp(-14.0 * delta))
 	if a.state in ["down", "dead"]:
 		(v.bar as Node3D).visible = false
-		if v.has("ring"):
-			(v.ring as Node3D).visible = false
 		return
 	m.face(Vector3(a.facing.x, 0, a.facing.y))
 	var moving := a.state == "idle" and a.move.length() > 0.1
@@ -236,8 +215,6 @@ func _sync_view(a: ActionCombat.Actor, delta: float) -> void:
 	fill.position.x = -0.39 * (1.0 - ratio)
 	if a.c.team != 0:
 		(v.bar as Node3D).visible = a.awake and ratio < 1.0
-	if v.has("ring"):
-		(v.ring as Node3D).visible = a.state == "windup"
 
 
 func _sync_shots() -> void:
@@ -468,7 +445,7 @@ func release_model(a: ActionCombat.Actor) -> void:
 	if not views.has(a):
 		return
 	var v: Dictionary = views[a]
-	for k in ["bar", "ring"]:
+	for k in ["bar"]:
 		if v.has(k) and is_instance_valid(v[k]):
 			(v[k] as Node).queue_free()
 	views.erase(a)

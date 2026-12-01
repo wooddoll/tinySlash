@@ -786,3 +786,52 @@ func test_sleeping_monster_idles_and_notices() -> void:
 	p.pos = g.pos + Vector2(-3.0, 0)
 	run(ac, 0.2)
 	check(g.awake, "closer: wakes")
+
+
+func test_crowded_monsters_fight_worse() -> void:
+	var ac := arena()
+	var p := ac.add(pc("fighter"), Vector2(3.0, 3.5), "player")
+	p.c.stats.max_hp = 999
+	p.c.hp = 999
+	var g := ac.add(foe(), Vector2(4.0, 3.5), "monster")
+	ac.dice.forced = [19, 6]
+	var alone: Dictionary = ac.strike(g, p, g.weapon)
+	eq(ac.crowded(g), 0, "alone: not crowded")
+	var g2 := ac.add(foe(), Vector2(4.0, 4.1), "monster")
+	var g3 := ac.add(foe(), Vector2(4.0, 2.9), "monster")
+	eq(ac.crowded(g), 2, "two pressed against it")
+	eq(ac.crowded(p), 0, "heroes are never cramped")
+	ac.dice.forced = [19, 6]
+	var cramped: Dictionary = ac.strike(g, p, g.weapon)
+	check(cramped.damage < alone.damage, "cramped hits softer (%d < %d)" % [cramped.damage, alone.damage])
+	g2.pos = Vector2(6.0, 5.5)
+	g3.pos = Vector2(6.0, 1.5)
+	eq(ac.crowded(g), 0, "spread out: back to full strength")
+
+
+func test_monsters_keep_personal_space() -> void:
+	var d := Dungeon.new(20, 14)
+	for y in range(1, 13):
+		for x in range(1, 19):
+			d.set_tile(Vector2i(x, y), Dungeon.Tile.FLOOR)
+	var ac := ActionCombat.new(d, Dice.new(1))
+	var p := ac.add(pc("fighter"), Vector2(3.5, 7.0), "player")
+	p.c.stats.max_hp = 999
+	p.c.hp = 999
+	var gs: Array = []
+	for i in 5:
+		var g := ac.add(foe(), Vector2(14.0 + (i % 2) * 0.62, 6.0 + i * 0.5), "monster")
+		g.awake = true
+		gs.append(g)
+	var close_t := 0.0
+	var t := 0.0
+	while t < 6.0:
+		ac.tick(1.0 / 60.0)
+		t += 1.0 / 60.0
+		if t > 1.5:
+			for g in gs:
+				if ac.crowded(g) > 0:
+					close_t += 1.0 / 60.0 / gs.size()
+	print("  crowded time per monster: %.2fs / 4.5s" % close_t)
+	check(p.c.hp < 999, "but they still close in and fight")
+	check(close_t < 1.2, "monsters rarely press together (%.2fs of 4.5s each)" % close_t)

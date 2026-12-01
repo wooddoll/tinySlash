@@ -15,16 +15,16 @@ signal event(ev: Dictionary)
 const RADIUS := 0.3
 ## D&D 속도(칸/라운드)를 초당 유닛으로: 6칸 → 4.5
 const PC_SPEED := 0.75
-const MONSTER_SPEED := 0.6
+const MONSTER_SPEED := 0.52
 ## 공격 시간 (초): 휘두르기 전 준비, 휘두른 뒤 회복. 몬스터는 준비가 길어 보고 피할 수 있음
 const PC_WINDUP := 0.16
 const PC_RECOVER := 0.26
 const HEAVY_EXTRA := 0.12
-const MONSTER_WINDUP := 0.7
-const MONSTER_RECOVER := 0.7
+const MONSTER_WINDUP := 0.85
+const MONSTER_RECOVER := 0.85
 ## 몬스터가 한 번 공격하고 다음 공격까지 더 기다리는 시간 (무작위)
-const MONSTER_WAIT_MIN := 0.3
-const MONSTER_WAIT_MAX := 1.0
+const MONSTER_WAIT_MIN := 0.6
+const MONSTER_WAIT_MAX := 1.5
 ## 구르기: 시간, 속도, 무적 시간, 다시 쓸 때까지
 const DODGE_TIME := 0.34
 const DODGE_SPEED := 7.5
@@ -47,6 +47,13 @@ const AIM_COS := 0.82
 const MAX_MELEE_ATTACKERS := 2
 const RETHINK := 0.6
 const SPREAD_DIST := 1.1
+## 몬스터 개인 공간: 두 몸 둘레 사이에 이만큼은 비워 두려 함 (대상이 달라도)
+const PERSONAL_GAP := 0.9
+## 다른 몬스터와 몸 둘레 사이가 이보다 가까우면 비좁아서 싸움이 서툶
+const CROWD_GAP := 0.45
+## 비좁게 붙은 몬스터 하나마다 명중 -2, 피해 -20% (최대 둘까지 셈)
+const CROWD_HIT := 2
+const CROWD_DMG := 0.2
 ## 대상 점수: 거리 1유닛당, 잃은 HP 비율, 시전자·집중(MonsterAI.priority 비율), 지금 대상 유지, 이미 노리는 몬스터 1마리당, (동료) 리더·나를 노리는 적
 const T_DIST := 10.0
 const T_HURT := 15.0
@@ -530,7 +537,9 @@ func strike(a: Actor, b: Actor, w: WeaponData) -> Dictionary:
 		adv -= 1
 	var r := dice.d20(signi(adv))
 	var nat: int = r.value
-	var total: int = nat + m.bonus
+	# 비좁게 붙어 싸우는 몬스터는 서툶 (활개를 못 침)
+	var cramp := crowded(a) if not w.ranged else 0
+	var total: int = nat + m.bonus - cramp * CROWD_HIT
 	var full: bool = nat == 20 or (nat != 1 and total >= b.c.ac())
 	var crit: bool = nat >= a.c.crit_threshold()
 	# 마비된 대상을 바로 옆에서 맞히면 치명타 [SRD]
@@ -552,6 +561,8 @@ func strike(a: Actor, b: Actor, w: WeaponData) -> Dictionary:
 		sneak = Dice.sum(dice.roll(ClassFeatures.sneak_dice(a.c.stats.level) * (2 if crit else 1), 6))
 		dmg += sneak
 		a.sneak_cd = SNEAK_CD
+	if cramp > 0:
+		dmg = int(round(dmg * (1.0 - CROWD_DMG * cramp)))
 	dmg = maxi(1, dmg)
 	if not full:
 		# [변경] 파티의 공격은 닿았지만 AC를 못 넘기면 절반, 몬스터의 공격은 막혀서 0
@@ -753,21 +764,24 @@ func _think_monster(a: Actor, delta: float) -> void:
 	var dist := to.length()
 	if _try_boss_skill(a, t, dist):
 		return
+	var spread := _spread(a, t)
 	if is_ranged(a.weapon):
 		# 궁수: 4~7 유닛 거리를 두고 쏨
 		if dist < 3.5:
-			a.move = -to.normalized()
+			a.move = (-to.normalized() + spread).limit_length(1.0)
 		elif dist > minf(7.0, a.weapon.range_normal) or not clear_line(a.pos, t.pos):
-			a.move = steer(a, t.pos)
-		elif a.wait <= 0.0 and a.cooldown <= 0.0:
-			a.facing = to.normalized()
-			a.want_attack = true
-			a.wait = randf_range(MONSTER_WAIT_MIN + 0.2, MONSTER_WAIT_MAX + 0.2)
+			a.move = (steer(a, t.pos) + spread).limit_length(1.0)
+		else:
+			if a.wait <= 0.0 and a.cooldown <= 0.0:
+				a.facing = to.normalized()
+				a.want_attack = true
+				a.wait = randf_range(MONSTER_WAIT_MIN + 0.2, MONSTER_WAIT_MAX + 0.2)
+			elif a.state == "idle":
+				a.move = spread.limit_length(0.6)
 		return
 	var reach := melee_dist(a, t) - RADIUS
-	var spread := _spread(a, t)
 	if dist > reach * 0.85:
-		a.move = (steer(a, t.pos) + spread).normalized()
+		a.move = (steer(a, t.pos) + spread).limit_length(1.0)
 		return
 	a.facing = to.normalized()
 	# 동시에 공격 준비하는 몬스터 수 제한: 차례가 아니면 둘레를 돌며 기다림
@@ -804,17 +818,32 @@ func _attackers_on(b: Actor, me: Actor, all := false) -> int:
 	return n
 
 
-## 같은 대상을 둘러싼 다른 몬스터에게서 비켜나는 힘 (한쪽에 몰리지 않고 둘러쌈)
+## 다른 몬스터에게서 비켜나는 힘: 개인 공간 (몸 둘레 사이 PERSONAL_GAP)을 지키려 함.
+## 같은 대상을 노리면 더 세게 (한쪽에 몰리지 않고 둘러쌈)
 func _spread(a: Actor, t: Actor) -> Vector2:
 	var push := Vector2.ZERO
 	for o in actors:
-		if o == a or o.brain != "monster" or not o.alive() or o.target != t:
+		if o == a or o.brain != "monster" or not o.alive() or o.c.team != a.c.team:
 			continue
 		var d := a.pos - o.pos
 		var l := d.length()
-		if l < SPREAD_DIST and l > 0.001:
-			push += d / l * (SPREAD_DIST - l) / SPREAD_DIST
-	return push * 0.8
+		var want := a.radius + o.radius + PERSONAL_GAP
+		if l < want and l > 0.001:
+			push += d / l * (want - l) / want * (3.0 if o.target == t else 2.2)
+	return push
+
+
+## a 곁에 비좁게 붙은 같은 편 몬스터 수 (몸 둘레 사이 CROWD_GAP 안, 최대 2)
+func crowded(a: Actor) -> int:
+	if a.brain != "monster":
+		return 0
+	var n := 0
+	for o in actors:
+		if o == a or o.brain != "monster" or not o.alive() or o.c.team != a.c.team:
+			continue
+		if a.pos.distance_to(o.pos) < a.radius + o.radius + CROWD_GAP:
+			n += 1
+	return mini(n, 2)
 
 
 ## 동료: 깨어 있는 적이 있으면 싸우고, 없으면 플레이어를 따라감
