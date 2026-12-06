@@ -84,3 +84,4 @@
 | [scenario.md](scenario.md) | 시나리오 팩 형식 |
 | [assets.md](assets.md) | 에셋 출처·라이선스·설치 |
 | [todo.md](todo.md) | 할 일 목록 |
+| [handoff.md](handoff.md) | 인수인계: 최근 변경, 일하는 방식, 열린 문제 |
